@@ -1,0 +1,14 @@
+# Test coverage
+*.out
+coverage.html
+
+# Go workspace file; modules here use replace directives instead
+go.work
+go.work.sum
+
+# OS and editor files
+.DS_Store
+*~
+*.swp
+.idea/
+.vscode/

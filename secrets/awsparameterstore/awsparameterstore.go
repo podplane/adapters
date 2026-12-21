@@ -1,0 +1,253 @@
+// Podplane <https://podplane.dev>
+// Copyright The Podplane Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package awsparameterstore
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
+
+	"github.com/podplane/adapters/secrets"
+)
+
+// Config configures a Store. Credentials come from the AWS SDK's default
+// chain, such as environment variables, shared config files and instance
+// roles, and are never read from configuration files.
+type Config struct {
+	// Region is the region to use. It defaults to the SDK's, such as from
+	// AWS_REGION.
+	Region string `json:"region"`
+	// Endpoint overrides the Systems Manager endpoint, such as for an
+	// emulator.
+	Endpoint string `json:"endpoint"`
+	// Profile is the shared config profile to use, if not the default.
+	Profile string `json:"profile"`
+	// KMSKeyID is the KMS key that encrypts new values, if not the
+	// account's default key for Parameter Store.
+	KMSKeyID string `json:"kms_key_id"`
+}
+
+// Store is a secrets.Store backed by Parameter Store.
+type Store struct {
+	client   *ssm.Client
+	kmsKeyID string
+}
+
+var _ secrets.Store = (*Store)(nil)
+
+// New returns a Store for cfg, with a client configured from it.
+func New(ctx context.Context, cfg Config) (*Store, error) {
+	var opts []func(*config.LoadOptions) error
+	if cfg.Region != "" {
+		opts = append(opts, config.WithRegion(cfg.Region))
+	}
+	if cfg.Profile != "" {
+		opts = append(opts, config.WithSharedConfigProfile(cfg.Profile))
+	}
+	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
+	if err != nil {
+		return nil, fmt.Errorf("awsparameterstore: loading AWS config: %w", err)
+	}
+	client := ssm.NewFromConfig(awsCfg, func(o *ssm.Options) {
+		if cfg.Endpoint != "" {
+			o.BaseEndpoint = aws.String(cfg.Endpoint)
+		}
+	})
+	s := NewFromClient(client)
+	s.kmsKeyID = cfg.KMSKeyID
+	return s, nil
+}
+
+// NewFromClient returns a Store that uses client and encrypts values with
+// the account's default key.
+func NewFromClient(client *ssm.Client) *Store {
+	return &Store{client: client}
+}
+
+// Get returns a secret's current version.
+func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
+	if err := secrets.ValidateName(name); err != nil {
+		return secrets.Secret{}, fmt.Errorf("get: %w", err)
+	}
+	secret, err := s.get(ctx, name, "")
+	if err != nil {
+		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, err)
+	}
+	return secret, nil
+}
+
+// GetVersion returns one version of a secret.
+func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
+	if err := secrets.ValidateName(name); err != nil {
+		return secrets.Secret{}, fmt.Errorf("get: %w", err)
+	}
+	if n, err := strconv.ParseUint(version, 10, 63); err != nil || n == 0 {
+		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
+	}
+	secret, err := s.get(ctx, name, version)
+	if err != nil {
+		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, err)
+	}
+	return secret, nil
+}
+
+// get reads a secret's parameter, at version if it isn't empty.
+func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, error) {
+	selector := parameterName(name)
+	if version != "" {
+		selector += ":" + version
+	}
+	out, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: &selector, WithDecryption: aws.Bool(true)})
+	if err != nil {
+		return secrets.Secret{}, mapError(err)
+	}
+	p := out.Parameter
+	return secrets.Secret{
+		Name:    name,
+		Value:   []byte(aws.ToString(p.Value)),
+		Version: strconv.FormatInt(p.Version, 10),
+	}, nil
+}
+
+// Create creates a secret. It returns secrets.ErrInvalidValue for an empty
+// value, which Parameter Store can't hold.
+func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+	if err := secrets.ValidateName(name); err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
+	}
+	info, err := s.put(ctx, name, value, opts, false)
+	if err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, err)
+	}
+	return info, nil
+}
+
+// Update writes an existing secret's new version. Parameter Store can't
+// overwrite only an existing parameter, so Update checks it exists first,
+// as the Podplane operator does. A secret destroyed between the two
+// requests is created again. It returns secrets.ErrInvalidValue for an
+// empty value, which Parameter Store can't hold.
+func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+	if err := secrets.ValidateName(name); err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
+	}
+	if _, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(parameterName(name))}); err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, mapError(err))
+	}
+	info, err := s.put(ctx, name, value, opts, true)
+	if err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, err)
+	}
+	return info, nil
+}
+
+// put writes value as a secret's parameter, as base64 if it's binary.
+func (s *Store) put(ctx context.Context, name string, value []byte, opts secrets.WriteOptions, overwrite bool) (secrets.SecretInfo, error) {
+	text := string(value)
+	switch {
+	case opts.Binary:
+		text = base64.StdEncoding.EncodeToString(value)
+	case !utf8.Valid(value):
+		return secrets.SecretInfo{}, fmt.Errorf("text must be valid UTF-8: %w", secrets.ErrInvalidValue)
+	}
+	if text == "" {
+		return secrets.SecretInfo{}, fmt.Errorf("parameter values can't be empty: %w", secrets.ErrInvalidValue)
+	}
+	out, err := s.client.PutParameter(ctx, &ssm.PutParameterInput{
+		Name:      aws.String(parameterName(name)),
+		Value:     aws.String(text),
+		Type:      types.ParameterTypeSecureString,
+		KeyId:     optional(s.kmsKeyID),
+		Overwrite: aws.Bool(overwrite),
+	})
+	if err != nil {
+		return secrets.SecretInfo{}, mapError(err)
+	}
+	return secrets.SecretInfo{Name: name, Version: strconv.FormatInt(out.Version, 10)}, nil
+}
+
+// Destroy deletes a secret and all its versions.
+func (s *Store) Destroy(ctx context.Context, name string) error {
+	if err := secrets.ValidateName(name); err != nil {
+		return fmt.Errorf("destroy: %w", err)
+	}
+	if _, err := s.client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(parameterName(name))}); err != nil {
+		return fmt.Errorf("destroy %s: %w", name, mapError(err))
+	}
+	return nil
+}
+
+// List returns the secrets whose names start with prefix, which are all
+// active.
+func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
+	input := &ssm.DescribeParametersInput{
+		ParameterFilters: []types.ParameterStringFilter{{
+			Key:    aws.String("Name"),
+			Option: aws.String("BeginsWith"),
+			Values: []string{parameterName(prefix)},
+		}},
+	}
+	var entries []secrets.Entry
+	for pages := ssm.NewDescribeParametersPaginator(s.client, input); pages.HasMorePages(); {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list %s: %w", prefix, err)
+		}
+		for _, p := range page.Parameters {
+			// Check the prefix too, in case a store matches it loosely.
+			if name, ok := nameOf(aws.ToString(p.Name)); ok && strings.HasPrefix(name, prefix) {
+				entries = append(entries, secrets.Entry{Name: name, Status: secrets.StatusActive})
+			}
+		}
+	}
+	slices.SortFunc(entries, func(a, b secrets.Entry) int { return strings.Compare(a.Name, b.Name) })
+	return entries, nil
+}
+
+// parameterName returns the parameter name for a secret, the path with a
+// leading slash, as the Podplane operator names them.
+func parameterName(name string) string {
+	return "/" + name
+}
+
+// nameOf returns the secret name for a parameter name, if it has one.
+func nameOf(parameter string) (string, bool) {
+	name, ok := strings.CutPrefix(parameter, "/")
+	return name, ok && secrets.ValidateName(name) == nil
+}
+
+// mapError wraps err with the secrets error it means, if any.
+func mapError(err error) error {
+	var (
+		notFound        *types.ParameterNotFound
+		versionNotFound *types.ParameterVersionNotFound
+		exists          *types.ParameterAlreadyExists
+	)
+	switch {
+	case errors.As(err, &notFound), errors.As(err, &versionNotFound):
+		return fmt.Errorf("%w: %w", secrets.ErrNotFound, err)
+	case errors.As(err, &exists):
+		return fmt.Errorf("%w: %w", secrets.ErrAlreadyExists, err)
+	}
+	return err
+}
+
+// optional returns a pointer to s, or nil if s is empty, for optional SDK fields.
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}

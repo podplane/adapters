@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# Podplane <https://podplane.dev>
+# Copyright The Podplane Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Releases every module in this repository together, at one version.
+#
+#   scripts/release tag VERSION
+#       Run by make tag on main. If any provider module doesn't require the
+#       core module at VERSION, it asks, then commits that change to main.
+#       It tags the core module VERSION and each provider module DIR/VERSION
+#       at HEAD, then prints the command that pushes main and the tags
+#       together. Running it again changes nothing. Set CI to skip the
+#       question, as GitHub Actions does.
+#
+#   scripts/release check VERSION COMMIT REMOTE MAIN [TAG...]
+#       Run by the pre-push hook, with the tags being pushed. Fails unless
+#       COMMIT is on REMOTE's main branch, or on MAIN, the commit the same push
+#       sends to main if it isn't empty, every provider module there requires
+#       the core module at VERSION, and every module is tagged VERSION at
+#       COMMIT, in this push or already on REMOTE.
+set -eo pipefail
+
+core=github.com/podplane/adapters
+
+# die prints an error and exits.
+die() {
+	echo "release: $*" >&2
+	exit 1
+}
+
+# check_version fails unless $1 is a semantic version tag, such as v1.2.0.
+check_version() {
+	[[ $1 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "version must look like v1.2.0, not '$1'"
+}
+
+# providers prints the directory of each provider module at commit $1.
+providers() {
+	git ls-tree -r --name-only "$1" | sed -n 's|^\(.*\)/go\.mod$|\1|p' | grep -v '^tools$' || true
+}
+
+# required prints the core version a go.mod, read on stdin, requires.
+required() {
+	awk -v core="$core" '$1 == core { print $2 } $1 == "require" && $2 == core { print $3 }'
+}
+
+# tags prints the tag for each module at version $1 in commit $2: $1 for
+# the core module, and DIR/$1 for each provider module.
+tags() {
+	echo "$1"
+	providers "$2" | sed "s|\$|/$1|"
+}
+
+# check_requirements fails unless every provider module in commit $2
+# requires the core module at version $1.
+check_requirements() {
+	local version=$1 commit=$2 dir want
+	for dir in $(providers "$commit"); do
+		want=$(git show "$commit:$dir/go.mod" | required)
+		[[ $want == "$version" ]] || die "$dir requires $core ${want:-nothing}, not $version; run make tag VERSION=$version"
+	done
+}
+
+# check_tags fails unless every module is tagged version $1 at commit $2.
+check_tags() {
+	local version=$1 commit=$2 tag
+	for tag in $(tags "$version" "$commit"); do
+		git rev-parse -q --verify "refs/tags/$tag" >/dev/null || die "$tag is missing; every module must be tagged $version"
+		[[ $(git rev-parse "$tag^{commit}") == "$commit" ]] || die "$tag doesn't point at $commit, where the other $version tags are"
+	done
+}
+
+# check_pushed fails unless every module's tag for version $1 at commit $2
+# is in this push, among tags $4..., or already on remote $3 at $2, so a
+# release can't go out with some modules missing.
+check_pushed() {
+	local version=$1 commit=$2 remote=$3 tag found
+	shift 3
+	for tag in $(tags "$version" "$commit"); do
+		[[ " $* " == *" $tag "* ]] && continue
+		found=$(git ls-remote "$remote" "refs/tags/$tag^{}" | cut -f1)
+		[[ $found == "$commit" ]] || die "$tag isn't in this push or on $remote; push every module's tag together, with the command make tag prints"
+	done
+}
+
+# confirm asks $1 and succeeds if the answer is yes. It doesn't ask when CI
+# is set.
+confirm() {
+	[[ -n $CI ]] && return 0
+	local answer
+	read -r -p "$1 [y/N] " answer || true
+	[[ $answer =~ ^[Yy]([Ee][Ss])?$ ]]
+}
+
+# bump commits a change to main making provider modules $2... require core
+# version $1.
+bump() {
+	local version=$1 dir
+	shift
+	echo "These modules don't require $core $version yet:"
+	printf '  %s\n' "$@"
+	confirm "Commit \"Release $version\" to main, making them require it?" || die "nothing changed"
+	for dir in "$@"; do
+		(cd "$dir" && go mod edit -require="$core@$version")
+		git add "$dir/go.mod"
+	done
+	if ! git commit --quiet -s -S -m "Release $version" -m "Make every provider module require $core $version."; then
+		# The tree was clean, so this only undoes our own changes.
+		git reset --quiet --hard
+		die "couldn't commit the release change (see git's error above), so nothing changed; the commit must be signed, so check user.signingkey, then run make tag VERSION=$version again"
+	fi
+	echo "Committed \"Release $version\"."
+}
+
+# tag commits the provider modules' bump to main if they need one, then
+# tags HEAD.
+tag() {
+	local version=$1 dir want bumped=() commit tag all=()
+	check_version "$version"
+	cd "$(git rev-parse --show-toplevel)"
+	[[ $(git symbolic-ref -q --short HEAD) == main ]] || die "run make tag on main"
+	[[ -z $(git status --porcelain) ]] || die "the working tree has uncommitted changes"
+	git fetch --quiet origin main
+	git merge-base --is-ancestor refs/remotes/origin/main HEAD || die "main is behind origin/main; pull, then run make tag VERSION=$version again"
+
+	for dir in $(providers HEAD); do
+		want=$(required <"$dir/go.mod")
+		[[ $want == "$version" ]] || bumped+=("$dir")
+	done
+	if ((${#bumped[@]})); then
+		bump "$version" "${bumped[@]}"
+	fi
+
+	commit=$(git rev-parse HEAD)
+	check_requirements "$version" "$commit"
+	for tag in $(tags "$version" "$commit"); do
+		all+=("$tag")
+		if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+			[[ $(git rev-parse "$tag^{commit}") == "$commit" ]] || die "$tag already exists on another commit"
+		else
+			git tag -a "$tag" -m "$tag"
+			echo "Tagged $tag"
+		fi
+	done
+	check_tags "$version" "$commit"
+	echo "To push main and the tags together, so either all or none of them land, run:"
+	echo "  git push --atomic origin main ${all[*]}"
+}
+
+case $1 in
+tag)
+	[[ $# == 2 ]] || die "usage: scripts/release tag VERSION"
+	tag "$2"
+	;;
+check)
+	[[ $# -ge 5 ]] || die "usage: scripts/release check VERSION COMMIT REMOTE MAIN [TAG...]"
+	version=$2 commit=$3 remote=$4 main=$5
+	shift 5
+	check_version "$version"
+	if [[ -z $main ]]; then
+		git rev-parse -q --verify "refs/remotes/$remote/main" >/dev/null || die "no $remote/main branch; run git fetch $remote"
+		main=refs/remotes/$remote/main
+	fi
+	git merge-base --is-ancestor "$commit" "$main" || die "$commit isn't on $remote/main; push it to main in the same push, with git push --atomic $remote main and the tags"
+	check_requirements "$version" "$commit"
+	check_tags "$version" "$commit"
+	check_pushed "$version" "$commit" "$remote" "$@"
+	;;
+*)
+	die "usage: scripts/release tag VERSION | check VERSION COMMIT REMOTE MAIN [TAG...]"
+	;;
+esac

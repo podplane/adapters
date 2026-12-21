@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Podplane <https://podplane.dev>
+# Copyright The Podplane Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Checks release tags before they're pushed, so a release can't go out with
+# a module missing, tags on different commits, or provider modules that
+# require another core version. A tag's commit must already be on main, or
+# go to main in the same push, and every module's tag must be in the push or
+# already on the remote. Branch pushes and tag deletions pass through.
+set -eo pipefail
+
+remote=$1
+zero=0000000000000000000000000000000000000000
+
+# Git writes one line per ref being pushed. Read them all first, since a tag
+# may arrive before the main branch it's on.
+refs=$(cat)
+
+# main is the commit this push sends to main, if it sends one.
+main=$(while read -r _ local_sha remote_ref _; do
+	if [[ $remote_ref == refs/heads/main && $local_sha != "$zero" ]]; then
+		echo "$local_sha"
+	fi
+done <<<"$refs")
+
+# pushed is every tag this push sends.
+pushed=$(while read -r _ local_sha remote_ref _; do
+	if [[ $remote_ref == refs/tags/* && $local_sha != "$zero" ]]; then
+		echo "${remote_ref#refs/tags/}"
+	fi
+done <<<"$refs")
+
+# Collect "version commit" pairs for the version tags being pushed.
+pairs=$(while read -r _ local_sha remote_ref _; do
+	[[ $remote_ref == refs/tags/* && $local_sha != "$zero" ]] || continue
+	version=${remote_ref##*/}
+	[[ $version == v* ]] || continue
+	echo "$version $(git rev-parse "$local_sha^{commit}")"
+done <<<"$refs" | sort -u)
+
+[[ -n $pairs ]] || exit 0
+if conflicts=$(awk '{ n[$1]++ } END { for (v in n) if (n[v] > 1) print v }' <<<"$pairs") && [[ -n $conflicts ]]; then
+	echo "pre-push: the tags for $(echo "$conflicts" | tr '\n' ' ')point at different commits" >&2
+	exit 1
+fi
+
+release="$(git rev-parse --show-toplevel)/scripts/release"
+while read -r version commit; do
+	# shellcheck disable=SC2086 # Tags have no spaces, so split them.
+	"$release" check "$version" "$commit" "$remote" "$main" $pushed
+done <<<"$pairs"

@@ -1,0 +1,19 @@
+# Podplane <https://podplane.dev>
+# Copyright The Podplane Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pinned non-Go development tools. Run `make setup` to install them.
+
+min_version = "2026.10.7"
+
+[tools]
+# GitHub CLI, which runs the gh actions-lock extension (pinned in the Makefile)
+gh = "2.106.1"
+# Shell script linter; actionlint also uses it to check workflow run: steps
+shellcheck = "0.12.0"
+# GitHub Actions security linter
+zizmor = "1.33.1"
+# OpenBao (bao), the KV server make e2e runs the openbao and vault tests on
+openbao = "2.7.3"
+# SeaweedFS (weed), the S3-compatible store make e2e runs the awss3 tests on
+"github:seaweedfs/seaweedfs" = { version = "4.44", filter_bins = "weed" }

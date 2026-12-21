@@ -1,0 +1,28 @@
+// Podplane <https://podplane.dev>
+// Copyright The Podplane Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package secrets defines the secret store interface that Podplane's
+// secrets provider adapters implement, such as awssecretsmanager,
+// awsparameterstore, googlesecretmanager, openbao and vault.
+//
+// A Store holds secrets by name, with the lifecycle the Podplane operator
+// gives them. Create makes a secret and Update adds a version, which
+// GetVersion can read later. Archiving makes a secret unreadable until it's
+// restored, and Destroy removes it and its versions for good. Providers that
+// can archive implement Archiver. Call Archive and Restore, which report
+// ErrArchiveUnsupported and ErrRestoreUnsupported for the others.
+//
+// Values are UTF-8 text unless written in binary mode. Providers that only
+// hold text store binary values as padded standard base64.
+//
+// Names are the same on every provider: one or more segments separated by
+// "/", such as "prod-cluster/payments/api/db-password", each made of
+// lowercase letters, digits and hyphens. ValidateName gives the exact rules.
+// Each adapter maps a name to its provider's own form, the same way the
+// Podplane operator does, and rejects invalid names rather than converting
+// them.
+//
+// Failures that callers handle are reported as errors that match the
+// package's Err values with errors.Is, whichever provider returned them.
+package secrets

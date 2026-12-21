@@ -1,0 +1,106 @@
+# Podplane <https://podplane.dev>
+# Copyright The Podplane Authors
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+# Cancel superseded runs on pull requests, but let every push to main finish
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: '**/go.sum'
+
+    - name: Set up mise
+      uses: jdx/mise-action@v5.6.0
+      with:
+        version: 2026.12.7
+
+    - name: Lint code
+      run: make lint
+      env:
+        # Lets zizmor run its online audits, such as known-vulnerable actions
+        GH_TOKEN: ${{ github.token }}
+
+    - name: Test code
+      run: make test
+
+  # go.mod's go line is the oldest Go importers can use, the oldest release
+  # still supported. Its toolchain line, used above, is the newest.
+  test-oldest-go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Don't switch to the toolchain line's newer Go
+      GOTOOLCHAIN: local
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version: 1.26.0
+        cache-dependency-path: '**/go.sum'
+
+    - name: Test code
+      run: make test
+
+  # Runs every module's conformance tests against SeaweedFS and OpenBao,
+  # installed by mise, and the Floci emulators, run with Docker
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Set up Go
+      uses: actions/setup-go@v7.1.0
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: '**/go.sum'
+
+    - name: Set up mise
+      uses: jdx/mise-action@v5.6.0
+      with:
+        version: 2026.12.7
+
+    - name: Run end-to-end tests
+      run: make e2e
+
+  # Fails if actions.lock is missing an action, or a locked commit can't be
+  # verified upstream
+  verify-actions-lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+    - uses: actions/checkout@v7.0.1
+      with:
+        persist-credentials: false
+
+    - uses: github/gh-actions-lock@verify/v0.5.1

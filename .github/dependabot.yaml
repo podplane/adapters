@@ -1,0 +1,42 @@
+# Podplane <https://podplane.dev>
+# Copyright The Podplane Authors
+# SPDX-License-Identifier: Apache-2.0
+
+# Dependabot regenerates actions.lock entries in the same pull request as
+# each action update
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait before proposing a new release, in case it turns out to be
+    # compromised
+    cooldown:
+      default-days: 7
+    # One pull request a week per ecosystem for minor and patch updates, so
+    # merging one doesn't make the rest conflict. Majors each get their own.
+    groups:
+      github-actions:
+        update-types: [minor, patch]
+  - package-ecosystem: gomod
+    # Every module. Keep in step with the go.mod files in the repository.
+    directories:
+      - /
+      - /secrets/awsparameterstore
+      - /secrets/awssecretsmanager
+      - /secrets/googlesecretmanager
+      - /storage/awss3
+      - /storage/googlecloudstorage
+      - /tools
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      gomod:
+        update-types: [minor, patch]
+    # Provider modules require the core module at the release they ship in,
+    # which make tag sets, so leave it alone.
+    ignore:
+      - dependency-name: github.com/podplane/adapters
