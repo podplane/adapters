@@ -54,8 +54,8 @@ func FlociAWS(t *testing.T) (endpoint string) {
 }
 
 // FlociGoogle starts Floci's Google Cloud emulator and returns its address
-// as host:port. It serves Cloud Storage's JSON API over HTTP and Secret
-// Manager over plaintext gRPC on the same port.
+// as host:port. It serves Cloud Storage's JSON API over HTTP, and Secret
+// Manager and Firestore over plaintext gRPC, on the same port.
 func FlociGoogle(t *testing.T) (addr string) {
 	t.Helper()
 	addr = Container(t, flociGoogleImage, 4588)

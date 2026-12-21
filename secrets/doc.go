@@ -19,9 +19,10 @@
 // Names are the same on every provider: one or more segments separated by
 // "/", such as "prod-cluster/payments/api/db-password", each made of
 // lowercase letters, digits and hyphens. ValidateName gives the exact rules.
-// Each adapter maps a name to its provider's own form, the same way the
-// Podplane operator does, and rejects invalid names rather than converting
-// them.
+// A name is the operator's key path, prefix/namespace/binding/key, without
+// the leading slash its AWS paths have. Each adapter maps a name to its
+// provider's own form, the same way the Podplane operator does, and rejects
+// invalid names rather than converting them.
 //
 // Failures that callers handle are reported as errors that match the
 // package's Err values with errors.Is, whichever provider returned them.

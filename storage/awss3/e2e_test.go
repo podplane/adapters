@@ -18,6 +18,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
+	"github.com/podplane/adapters/coordination"
+	"github.com/podplane/adapters/coordination/coordinationtest"
 	"github.com/podplane/adapters/internal/e2e"
 	"github.com/podplane/adapters/storage"
 	"github.com/podplane/adapters/storage/awss3"
@@ -45,6 +47,7 @@ func TestSeaweedFS(t *testing.T) {
 
 	b := awss3.NewFromClient(client, awss3.Config{Bucket: bucket})
 	storagetest.Run(t, b)
+	t.Run("Coordination", func(t *testing.T) { coordinationtest.Run(t, coordination.FromBucket(b)) })
 	t.Run("UnseekableBody", func(t *testing.T) { testUnseekableBody(t, b) })
 	t.Run("MissingBucket", func(t *testing.T) {
 		// A missing bucket is a configuration error, not a missing object.

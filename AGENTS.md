@@ -1,6 +1,6 @@
 # Podplane Provider Adapters — Agent Guide
 
-This repository holds Go libraries, with no binaries, that implement Podplane's object storage and secrets providers behind two interfaces: `storage.Bucket` and `secrets.Store`. Podplane and its subprojects (such as Netsy, Nstance, and s3lect), are meant to import them, so treat a change to a public API or its behaviour as affecting all of them.
+This repository holds Go libraries, with no binaries, that implement Podplane's object storage, secrets, and coordination providers behind three interfaces: `storage.Bucket`, `secrets.Store` and `coordination.Store`. Podplane and its subprojects (such as Netsy, Nstance, and s3lect) import them, so treat a change to a public API or its behaviour as affecting all of them.
 
 ## Commands
 
@@ -19,6 +19,7 @@ This repository holds Go libraries, with no binaries, that implement Podplane's 
 
 ```
 go.mod                            # Core module: standard library only
+docs/                             # Guides per category, and development and releases, linked from the README
 storage/                          # Bucket interface, errors, helpers (Copy, DeleteBatch, Supports, WithPrefix, CheckConditionalWrites)
 storage/memory/                   # In-memory Bucket
 storage/filesystem/               # Local filesystem Bucket, in the core module
@@ -32,6 +33,11 @@ secrets/openbao/, secrets/vault/  # KV version 2 adapters, in the core module
 secrets/awssecretsmanager/        # Module: AWS Secrets Manager
 secrets/awsparameterstore/        # Module: AWS Systems Manager Parameter Store
 secrets/googlesecretmanager/      # Module: Google Cloud Secret Manager
+coordination/                     # Store interface, errors, FromBucket, Check, key and value limits
+coordination/memory/              # In-memory Store, FromBucket over storage/memory
+coordination/coordinationtest/    # Conformance tests every Store must pass
+coordination/awsdynamodb/         # Module: Amazon DynamoDB
+coordination/googlefirestore/     # Module: Firestore in native mode
 internal/secrets/vaultkvv2/       # Vault KV version 2 client shared by openbao and vault
 internal/storage/listpage/        # List paging shared by memory and filesystem
 internal/e2e/                     # Starts SeaweedFS, OpenBao and Floci for e2e tests
@@ -48,10 +54,10 @@ scripts/git-hooks/                # pre-commit, commit-msg and pre-push hooks
 
 ## Constraints
 
-- **Provider slugs.** Slugs come from the Podplane providers spec, one per provider. An adapter's package name is its slug without hyphens, directly under `storage/` or `secrets/`, with no vendor directories.
+- **Provider slugs.** Slugs come from the Podplane providers spec, one per provider. An adapter's package name is its slug without hyphens, directly under `storage/`, `secrets/`, or `coordination/`, with no vendor directories.
 - **Core stays dependency-free.** The core module uses only the standard library. Anything that needs a provider SDK goes in that provider's own module.
-- **New adapters.** Add a module under `storage/` or `secrets/` with `New(ctx, Config)` and `NewFromClient`, a typed `Config` with JSON tags and no credentials, and an e2e test that runs `storagetest.Run` or `secretstest.Run`. Add the slug to the category's `Provider` constants, the module to `.github/dependabot.yaml`, and a row to the README's tables.
-- **Optional features.** Features that not every provider has are optional interfaces, such as `storage.Copier`, with a helper function that falls back when a bucket lacks them, and a `Feature` constant for `storage.Supports`. Keep `Bucket` and `Store` small.
+- **New adapters.** Add a module under `storage/`, `secrets/`, or `coordination/` with `New(ctx, Config)` and `NewFromClient`, a typed `Config` with JSON tags and no credentials, and an e2e test that runs `storagetest.Run`, `secretstest.Run`, or `coordinationtest.Run`. Add the slug to the category's `Provider` constants, the module to `.github/dependabot.yaml`, and a row to the README's tables.
+- **Optional features.** Features that not every provider has are optional interfaces, such as `storage.Copier`, with a helper function that falls back when a bucket lacks them, and a `Feature` constant for `storage.Supports`. Keep `Bucket` and both `Store` interfaces small.
 - **Errors.** Map provider errors to the package's sentinel errors with `%w`, and keep the provider's error wrapped too so `errors.As` still works.
 - **Lockstep versions.** Every module is released at the same version. Provider modules require the core at that version, with a `replace` to `../..` for development. Don't remove the `replace` directives.
 - **Dependencies.** Don't add a dependency, including test dependencies, without explicit approval.

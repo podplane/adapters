@@ -23,6 +23,8 @@ updates:
     # Every module. Keep in step with the go.mod files in the repository.
     directories:
       - /
+      - /coordination/awsdynamodb
+      - /coordination/googlefirestore
       - /secrets/awsparameterstore
       - /secrets/awssecretsmanager
       - /secrets/googlesecretmanager
