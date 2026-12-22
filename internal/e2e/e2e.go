@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -126,6 +128,27 @@ func SeaweedFS(t *testing.T) (endpoint string) {
 		}
 	})
 	endpoint = fmt.Sprintf("http://127.0.0.1:%d", s3)
+	// Writes fail until the volume server registers with the master, which
+	// can happen after the filer and S3 gateway are up.
+	waitFor(t, time.Minute, exited, func(ctx context.Context) error {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/dir/status", master), nil)
+		if err != nil {
+			return err
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		var status struct{ Topology struct{ Free int } }
+		if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
+			return err
+		}
+		if status.Topology.Free == 0 {
+			return errors.New("no volume server has free volumes")
+		}
+		return nil
+	})
 	// The S3 port opens before the filer behind it is ready, so callers
 	// still wait for their first request to succeed.
 	waitFor(t, time.Minute, exited, func(ctx context.Context) error {
