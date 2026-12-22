@@ -8,7 +8,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.50.0
 	github.com/aws/aws-sdk-go-v2/config v1.34.0
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.0
-	github.com/podplane/adapters v0.1.1
+	github.com/podplane/adapters v0.1.2
 )
 
 require (

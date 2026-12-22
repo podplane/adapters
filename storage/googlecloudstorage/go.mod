@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	cloud.google.com/go/storage v1.71.1
-	github.com/podplane/adapters v0.1.1
+	github.com/podplane/adapters v0.1.2
 	google.golang.org/api v0.319.0
 )
 
