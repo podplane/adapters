@@ -11,10 +11,11 @@
 //
 // Put sends objects of known size up to 16 MiB in one request, and others
 // as a resumable upload in 16 MiB chunks. Get reads objects as stored, so a
-// gzip-encoded object isn't decompressed. A client built with
-// gcs.WithJSONReads can't read gzip-encoded objects as stored, so Get
-// returns an error for them. Config's storage class and KMS key apply to
-// every Put and Copy.
+// gzip-encoded object isn't decompressed. Get returns an error for a
+// gzip-encoded object that Cloud Storage would only serve decompressed: any
+// such object when the client is built with gcs.WithJSONReads, and one whose
+// content type is itself gzip, such as application/gzip, on any client.
+// Config's storage class and KMS key apply to every Put and Copy.
 //
 // Conditional writes aren't retried: if one's response is lost, a retry
 // would fail its own condition. When a conditional Put, Copy or Delete

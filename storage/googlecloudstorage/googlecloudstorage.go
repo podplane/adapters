@@ -106,13 +106,16 @@ func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (
 		// A client using JSON reads can't read as stored, but reads other
 		// objects the same either way.
 		r, err = obj.NewRangeReader(ctx, opts.Offset, length)
-		if err == nil && r.Attrs.Decompressed {
-			_ = r.Close()
-			return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: object is gzip-encoded, and a client using JSON reads can't read it as stored", key)
-		}
 	}
 	if err != nil {
 		return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: %w", key, mapError(err))
+	}
+	if r.Attrs.Decompressed {
+		// GCS decompresses some objects even when asked not to, such as
+		// gzip-encoded ones whose content type is itself gzip. Their size
+		// wouldn't match Head's, and GCS ignores the range.
+		_ = r.Close()
+		return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: object is gzip-encoded and Cloud Storage would only serve it decompressed", key)
 	}
 	return r, storage.ObjectInfo{
 		Key:          key,
