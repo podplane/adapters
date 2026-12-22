@@ -5,6 +5,7 @@
 package googlecloudstorage_test
 
 import (
+	"compress/gzip"
 	"errors"
 	"os"
 	"testing"
@@ -39,6 +40,30 @@ func TestFloci(t *testing.T) {
 	}
 
 	storagetest.Run(t, b)
+	t.Run("JSONReads", func(t *testing.T) {
+		// The library rejects custom Accept-Encoding headers on JSON reads.
+		jsonClient, err := gcs.NewClient(t.Context(), gcs.WithJSONReads())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = jsonClient.Close() })
+		jsonBucket := googlecloudstorage.NewFromClient(jsonClient, googlecloudstorage.Config{Bucket: bucket})
+		storagetest.Run(t, jsonBucket)
+
+		// JSON reads decompress gzip-encoded objects, so Get must fail
+		// rather than return bytes that don't match Head's size.
+		w := client.Bucket(bucket).Object("json-reads/gzip").NewWriter(t.Context())
+		w.ContentEncoding = "gzip"
+		zw := gzip.NewWriter(w)
+		_, _ = zw.Write([]byte("hello"))
+		if err := errors.Join(zw.Close(), w.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if r, _, err := jsonBucket.Get(t.Context(), "json-reads/gzip", storage.GetOptions{}); err == nil {
+			_ = r.Close()
+			t.Error("Get of a gzip-encoded object through JSON reads succeeded, want an error")
+		}
+	})
 	t.Run("MissingBucket", func(t *testing.T) {
 		missing := googlecloudstorage.NewFromClient(client, googlecloudstorage.Config{Bucket: "missing"})
 		if _, err := missing.List(t.Context(), storage.ListOptions{}); !errors.Is(err, storage.ErrBucketNotFound) {

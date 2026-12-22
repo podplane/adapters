@@ -100,7 +100,17 @@ func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (
 	}
 	// Read objects as stored, so a gzip-encoded object isn't decompressed
 	// and its size matches Head's.
-	r, err := b.bucket.Object(key).ReadCompressed(true).NewRangeReader(ctx, opts.Offset, length)
+	obj := b.bucket.Object(key)
+	r, err := obj.ReadCompressed(true).NewRangeReader(ctx, opts.Offset, length)
+	if isAcceptEncodingRejected(err) {
+		// A client using JSON reads can't read as stored, but reads other
+		// objects the same either way.
+		r, err = obj.NewRangeReader(ctx, opts.Offset, length)
+		if err == nil && r.Attrs.Decompressed {
+			_ = r.Close()
+			return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: object is gzip-encoded, and a client using JSON reads can't read it as stored", key)
+		}
+	}
 	if err != nil {
 		return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: %w", key, mapError(err))
 	}
@@ -280,6 +290,15 @@ func (b *Bucket) conditional(key string, ifMatch storage.Version, ifNotExist boo
 		return obj, nil
 	}
 	return obj.If(cond).Retryer(gcs.WithPolicy(gcs.RetryNever)), nil
+}
+
+// isAcceptEncodingRejected reports whether err is the error that
+// google.golang.org/api's internal/gensupport returns for a request with an
+// Accept-Encoding header, which ReadCompressed sets. The client library
+// sends reads through it when built with gcs.WithJSONReads. The error isn't
+// exported, so this matches its message.
+func isAcceptEncodingRejected(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "custom Accept-Encoding headers not allowed")
 }
 
 // mapError wraps err with the storage error it means, if any.
