@@ -16,7 +16,7 @@ import (
 // behind FromBucket accept the conditions and ignore them.
 var ErrConditionalWritesUnsupported = errors.New("store doesn't enforce conditional writes")
 
-// Check checks that s enforces PutOptions' conditions, using a probe record
+// Check checks that s enforces IfMatch and IfNotExist, using a probe record
 // at key that it creates if needed and never deletes. A write with the
 // probe's current version must succeed, and a write with a stale version
 // and a create of the existing probe must both fail. It returns an error
@@ -30,7 +30,7 @@ func Check(ctx context.Context, s Store, key string) error {
 	r, err := s.Get(ctx, key)
 	if errors.Is(err, ErrNotFound) {
 		// Another checker may create it first.
-		if _, err := s.Put(ctx, key, []byte(rand.Text()), PutOptions{IfNotExist: true}); err != nil && !errors.Is(err, ErrPreconditionFailed) {
+		if _, err := s.Put(ctx, key, []byte(rand.Text()), IfNotExist()); err != nil && !errors.Is(err, ErrPreconditionFailed) {
 			return fmt.Errorf("creating %s: %w", key, err)
 		}
 		r, err = s.Get(ctx, key)
@@ -51,7 +51,7 @@ func Check(ctx context.Context, s Store, key string) error {
 		if i == attempts {
 			return fmt.Errorf("writing %s with the version Get returned failed %d times: check the store passes versions through unchanged", key, attempts)
 		}
-		_, err := s.Put(ctx, key, []byte(rand.Text()), PutOptions{IfMatch: stale})
+		_, err := s.Put(ctx, key, []byte(rand.Text()), IfMatch(stale))
 		if err == nil {
 			break
 		}
@@ -66,13 +66,13 @@ func Check(ctx context.Context, s Store, key string) error {
 
 	// These must fail whatever other checkers are doing: nothing deletes the
 	// probe, and nothing can bring back its stale version.
-	switch _, err := s.Put(ctx, key, []byte(rand.Text()), PutOptions{IfMatch: stale}); {
+	switch _, err := s.Put(ctx, key, []byte(rand.Text()), IfMatch(stale)); {
 	case err == nil:
 		return fmt.Errorf("%w: it accepted a write with a stale version", ErrConditionalWritesUnsupported)
 	case !errors.Is(err, ErrPreconditionFailed):
 		return fmt.Errorf("writing %s with a stale version: %w", key, err)
 	}
-	switch _, err := s.Put(ctx, key, []byte(rand.Text()), PutOptions{IfNotExist: true}); {
+	switch _, err := s.Put(ctx, key, []byte(rand.Text()), IfNotExist()); {
 	case err == nil:
 		return fmt.Errorf("%w: it accepted a create of a record that already exists", ErrConditionalWritesUnsupported)
 	case !errors.Is(err, ErrPreconditionFailed):

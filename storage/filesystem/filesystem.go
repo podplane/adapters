@@ -79,7 +79,8 @@ func New(cfg Config) (*Bucket, error) {
 }
 
 // Get opens an object for reading.
-func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (io.ReadCloser, storage.ObjectInfo, error) {
+func (b *Bucket) Get(ctx context.Context, key string, options ...storage.GetOption) (io.ReadCloser, storage.ObjectInfo, error) {
+	opts := storage.NewGetOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return nil, storage.ObjectInfo{}, err
 	}
@@ -114,7 +115,8 @@ func (b *Bucket) Head(ctx context.Context, key string) (storage.ObjectInfo, erro
 }
 
 // Put writes an object.
-func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, options ...storage.PutOption) (storage.ObjectInfo, error) {
+	opts := storage.NewPutOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("put %s: IfMatch and IfNotExist can't both be set", key)
 	}
@@ -142,7 +144,8 @@ func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64
 }
 
 // Delete deletes an object.
-func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOptions) error {
+func (b *Bucket) Delete(ctx context.Context, key string, options ...storage.DeleteOption) error {
+	opts := storage.NewDeleteOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -169,23 +172,24 @@ func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOpti
 }
 
 // List returns one page of objects.
-func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.ListPage, error) {
+func (b *Bucket) List(ctx context.Context, prefix string, options ...storage.ListOption) (storage.ListPage, error) {
+	opts := storage.NewListOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return storage.ListPage{}, err
 	}
 	if _, err := os.Stat(b.objects); err != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w: %w", opts.Prefix, storage.ErrBucketNotFound, err)
+		return storage.ListPage{}, fmt.Errorf("list %s: %w: %w", prefix, storage.ErrBucketNotFound, err)
 	}
 	// A shared lock keeps listed objects from vanishing before they're
 	// described.
 	unlock, err := lock(b.lockPath, false)
 	if err != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w", opts.Prefix, err)
+		return storage.ListPage{}, fmt.Errorf("list %s: %w", prefix, err)
 	}
 	defer unlock()
 
 	var keys []string
-	start := filepath.Join(b.objects, dirPath(opts.Prefix))
+	start := filepath.Join(b.objects, dirPath(prefix))
 	err = filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist) && path == start:
@@ -205,11 +209,11 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 		return nil
 	})
 	if err != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w", opts.Prefix, err)
+		return storage.ListPage{}, fmt.Errorf("list %s: %w", prefix, err)
 	}
 
 	var describeErr error
-	page := listpage.FromKeys(keys, opts, func(key string) storage.ObjectInfo {
+	page := listpage.FromKeys(keys, prefix, opts, func(key string) storage.ObjectInfo {
 		f, _, info, err := b.open(key)
 		if err != nil {
 			describeErr = errors.Join(describeErr, err)
@@ -220,13 +224,14 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 		return info
 	})
 	if describeErr != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w", opts.Prefix, describeErr)
+		return storage.ListPage{}, fmt.Errorf("list %s: %w", prefix, describeErr)
 	}
 	return page, nil
 }
 
 // Copy copies src to dst.
-func (b *Bucket) Copy(ctx context.Context, dst, src string, opts storage.CopyOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Copy(ctx context.Context, dst, src string, options ...storage.CopyOption) (storage.ObjectInfo, error) {
+	opts := storage.NewCopyOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("copy %s to %s: IfMatch and IfNotExist can't both be set", src, dst)
 	}

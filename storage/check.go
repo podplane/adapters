@@ -16,7 +16,7 @@ import (
 // accept the headers and ignore them.
 var ErrConditionalWritesUnsupported = errors.New("bucket doesn't enforce conditional writes")
 
-// CheckConditionalWrites checks that b enforces PutOptions' conditions,
+// CheckConditionalWrites checks that b enforces IfMatch and IfNotExist,
 // using a probe object at key that it creates if needed and never deletes.
 // A write with the probe's current version must succeed, and a write with a
 // stale version and a create of the existing probe must both fail. It
@@ -29,7 +29,7 @@ func CheckConditionalWrites(ctx context.Context, b Bucket, key string) error {
 	info, err := b.Head(ctx, key)
 	if errors.Is(err, ErrNotFound) {
 		// Another checker may create it first.
-		if _, err := PutBytes(ctx, b, key, []byte(rand.Text()), PutOptions{IfNotExist: true}); err != nil && !errors.Is(err, ErrPreconditionFailed) {
+		if _, err := PutBytes(ctx, b, key, []byte(rand.Text()), IfNotExist()); err != nil && !errors.Is(err, ErrPreconditionFailed) {
 			return fmt.Errorf("creating %s: %w", key, err)
 		}
 		info, err = b.Head(ctx, key)
@@ -50,7 +50,7 @@ func CheckConditionalWrites(ctx context.Context, b Bucket, key string) error {
 		if i == attempts {
 			return fmt.Errorf("writing %s with the version Head returned failed %d times: check the adapter passes versions through unchanged", key, attempts)
 		}
-		_, err := PutBytes(ctx, b, key, []byte(rand.Text()), PutOptions{IfMatch: stale})
+		_, err := PutBytes(ctx, b, key, []byte(rand.Text()), IfMatch(stale))
 		if err == nil {
 			break
 		}
@@ -65,13 +65,13 @@ func CheckConditionalWrites(ctx context.Context, b Bucket, key string) error {
 
 	// These must fail whatever other checkers are doing: nothing deletes the
 	// probe, and nothing can bring back its stale version.
-	switch _, err := PutBytes(ctx, b, key, []byte(rand.Text()), PutOptions{IfMatch: stale}); {
+	switch _, err := PutBytes(ctx, b, key, []byte(rand.Text()), IfMatch(stale)); {
 	case err == nil:
 		return fmt.Errorf("%w: it accepted a write with a stale version (If-Match ignored)", ErrConditionalWritesUnsupported)
 	case !isConditionFailure(err):
 		return fmt.Errorf("writing %s with a stale version: %w", key, err)
 	}
-	switch _, err := PutBytes(ctx, b, key, []byte(rand.Text()), PutOptions{IfNotExist: true}); {
+	switch _, err := PutBytes(ctx, b, key, []byte(rand.Text()), IfNotExist()); {
 	case err == nil:
 		return fmt.Errorf("%w: it accepted a create of an object that already exists (If-None-Match ignored)", ErrConditionalWritesUnsupported)
 	case !isConditionFailure(err):

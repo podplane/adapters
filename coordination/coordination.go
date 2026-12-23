@@ -60,16 +60,55 @@ type RecordInfo struct {
 	Version Version
 }
 
-// PutOptions controls a write. Setting both fields is an error.
+// PutOption makes a Put conditional. Giving both IfMatch and IfNotExist is
+// an error.
+type PutOption interface {
+	applyPut(*PutOptions)
+}
+
+// PutOptions are the settings a Put's options make. Adapters read them with
+// NewPutOptions.
 type PutOptions struct {
-	// IfMatch writes only if the record's current version is IfMatch.
+	// IfMatch is set by IfMatch.
 	IfMatch Version
-	// IfNotExist writes only if the record doesn't exist.
+	// IfNotExist is set by IfNotExist.
 	IfNotExist bool
 }
 
+// NewPutOptions returns the settings opts make. When two set the same
+// thing, the later one wins.
+func NewPutOptions(opts ...PutOption) PutOptions {
+	var o PutOptions
+	for _, opt := range opts {
+		opt.applyPut(&o)
+	}
+	return o
+}
+
+// IfMatch writes only if the record's current version is v.
+func IfMatch(v Version) PutOption {
+	return ifMatchOption(v)
+}
+
+// IfNotExist writes only if the record doesn't exist.
+func IfNotExist() PutOption {
+	return ifNotExistOption{}
+}
+
+// ifMatchOption is the option IfMatch returns.
+type ifMatchOption Version
+
+// applyPut sets PutOptions.IfMatch.
+func (v ifMatchOption) applyPut(o *PutOptions) { o.IfMatch = Version(v) }
+
+// ifNotExistOption is the option IfNotExist returns.
+type ifNotExistOption struct{}
+
+// applyPut sets PutOptions.IfNotExist.
+func (ifNotExistOption) applyPut(o *PutOptions) { o.IfNotExist = true }
+
 // Store is a coordination store. Every implementation must enforce
-// PutOptions' conditions atomically, and Get must return the latest
+// Put's conditions atomically, and Get must return the latest
 // successful write.
 //
 // Methods return errors matching ErrNotFound and ErrPreconditionFailed where
@@ -80,9 +119,9 @@ type Store interface {
 	// Get returns a record's current version, or ErrNotFound.
 	Get(ctx context.Context, key string) (Record, error)
 	// Put writes value as the record's new version and describes it, from
-	// the write's own response. It returns ErrPreconditionFailed if opts'
+	// the write's own response. It returns ErrPreconditionFailed if its
 	// condition doesn't hold.
-	Put(ctx context.Context, key string, value []byte, opts PutOptions) (RecordInfo, error)
+	Put(ctx context.Context, key string, value []byte, opts ...PutOption) (RecordInfo, error)
 	// Delete deletes a record. Deleting one that doesn't exist succeeds.
 	Delete(ctx context.Context, key string) error
 }

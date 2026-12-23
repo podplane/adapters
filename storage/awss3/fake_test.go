@@ -85,10 +85,10 @@ func newFake(t *testing.T, completeStatus int) (*fakeS3, *Bucket) {
 // the whole object instead of the range.
 func TestGetRejectsIgnoredRange(t *testing.T) {
 	_, b := newFake(t, http.StatusOK)
-	if _, _, err := b.Get(t.Context(), "key", storage.GetOptions{Offset: 2, Length: 3}); err == nil || !strings.Contains(err.Error(), "ignored the range") {
+	if _, _, err := b.Get(t.Context(), "key", storage.Range(2, 3)); err == nil || !strings.Contains(err.Error(), "ignored the range") {
 		t.Errorf("ranged Get from a store that ignores Range returned %v, want an error", err)
 	}
-	r, _, err := b.Get(t.Context(), "key", storage.GetOptions{})
+	r, _, err := b.Get(t.Context(), "key")
 	if err != nil {
 		t.Fatalf("whole Get: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestGetRejectsIgnoredRange(t *testing.T) {
 func TestMultipartUpload(t *testing.T) {
 	fake, b := newFake(t, http.StatusOK)
 	body := io.MultiReader(bytes.NewReader(make([]byte, 2*partSize+5)))
-	info, err := b.Put(t.Context(), "key", body, -1, storage.PutOptions{IfNotExist: true})
+	info, err := b.Put(t.Context(), "key", body, -1, storage.IfNotExist())
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestMultipartUpload(t *testing.T) {
 // a part boundary sends no empty part.
 func TestMultipartUploadExactParts(t *testing.T) {
 	fake, b := newFake(t, http.StatusOK)
-	if _, err := b.Put(t.Context(), "key", io.MultiReader(bytes.NewReader(make([]byte, 2*partSize))), -1, storage.PutOptions{}); err != nil {
+	if _, err := b.Put(t.Context(), "key", io.MultiReader(bytes.NewReader(make([]byte, 2*partSize))), -1); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	if len(fake.parts) != 2 {
@@ -130,7 +130,7 @@ func TestMultipartUploadExactParts(t *testing.T) {
 // upload so its parts don't linger.
 func TestMultipartUploadFailedCondition(t *testing.T) {
 	fake, b := newFake(t, http.StatusPreconditionFailed)
-	_, err := b.Put(t.Context(), "key", io.MultiReader(bytes.NewReader(make([]byte, partSize+1))), -1, storage.PutOptions{IfNotExist: true})
+	_, err := b.Put(t.Context(), "key", io.MultiReader(bytes.NewReader(make([]byte, partSize+1))), -1, storage.IfNotExist())
 	if !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("Put returned %v, want ErrPreconditionFailed", err)
 	}

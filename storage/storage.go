@@ -94,61 +94,12 @@ type ObjectInfo struct {
 	Metadata map[string]string
 }
 
-// GetOptions controls a read.
-type GetOptions struct {
-	// Offset is where to start reading.
-	Offset int64
-	// Length is how many bytes to read. Zero reads to the end.
-	Length int64
-}
-
-// PutOptions controls a write.
-type PutOptions struct {
-	ContentType string
-	// Metadata is custom metadata to store with the object, following
-	// ValidateMetadata's rules.
-	Metadata map[string]string
-	// IfMatch writes only if the object's current version is IfMatch.
-	IfMatch Version
-	// IfNotExist writes only if no object exists at the key.
-	IfNotExist bool
-}
-
-// CopyOptions controls a copy. Its conditions apply to the destination,
-// which gets the source's content type and metadata.
-type CopyOptions struct {
-	// IfMatch copies only if the destination's current version is IfMatch.
-	IfMatch Version
-	// IfNotExist copies only if no object exists at the destination.
-	IfNotExist bool
-}
-
-// DeleteOptions controls a delete.
-type DeleteOptions struct {
-	// IfMatch deletes only if the object's current version is IfMatch.
-	IfMatch Version
-}
-
-// ListOptions controls one List call.
-type ListOptions struct {
-	// Prefix limits results to keys that start with it.
-	Prefix string
-	// Delimiter, usually "/", groups keys that contain it after Prefix into
-	// ListPage.Prefixes instead of listing them.
-	Delimiter string
-	// PageToken continues from a previous page's NextPageToken.
-	PageToken string
-	// Limit is the most results to return. Zero lets the provider choose,
-	// usually 1000.
-	Limit int
-}
-
 // ListPage is one page of List results.
 type ListPage struct {
 	// Objects are in lexical key order.
 	Objects []ObjectInfo
 	// Prefixes are the key prefixes, ending in the delimiter, that group
-	// keys when ListOptions.Delimiter is set.
+	// keys when listed with a Delimiter.
 	Prefixes []string
 	// NextPageToken continues the listing. It's empty on the last page.
 	NextPageToken string
@@ -163,8 +114,8 @@ type Bucket interface {
 	// Get opens an object for reading. ObjectInfo describes the version the
 	// reader returns, and its Size is the whole object's, even for a ranged
 	// read. It returns ErrNotFound if the object doesn't exist, and
-	// ErrInvalidRange if opts.Offset is past its end.
-	Get(ctx context.Context, key string, opts GetOptions) (io.ReadCloser, ObjectInfo, error)
+	// ErrInvalidRange if a Range starts past its end.
+	Get(ctx context.Context, key string, opts ...GetOption) (io.ReadCloser, ObjectInfo, error)
 
 	// Head describes an object without reading it. It returns ErrNotFound if
 	// the object doesn't exist.
@@ -175,30 +126,31 @@ type Bucket interface {
 	// unknown, which some providers handle less efficiently. The object
 	// appears whole or not at all, however many requests the write takes.
 	//
-	// It returns ErrPreconditionFailed if opts.IfMatch doesn't match the
-	// current version or the object doesn't exist, or if opts.IfNotExist is
-	// set and the object exists. It may return ErrConflict instead when a
-	// conditional write races another. It returns ErrInvalidMetadata if
-	// opts.Metadata breaks ValidateMetadata's rules.
-	Put(ctx context.Context, key string, body io.Reader, size int64, opts PutOptions) (ObjectInfo, error)
+	// It returns ErrPreconditionFailed if IfMatch doesn't match the current
+	// version or the object doesn't exist, or if IfNotExist is given and the
+	// object exists. It may return ErrConflict instead when a conditional
+	// write races another. It returns ErrInvalidMetadata if Metadata breaks
+	// ValidateMetadata's rules.
+	Put(ctx context.Context, key string, body io.Reader, size int64, opts ...PutOption) (ObjectInfo, error)
 
 	// Delete deletes an object. Deleting an object that doesn't exist
-	// succeeds, unless opts.IfMatch is set, when it returns
+	// succeeds, unless IfMatch is given, when it returns
 	// ErrPreconditionFailed, as it does if IfMatch doesn't match.
-	Delete(ctx context.Context, key string, opts DeleteOptions) error
+	Delete(ctx context.Context, key string, opts ...DeleteOption) error
 
-	// List returns one page of the objects whose keys start with
-	// opts.Prefix. It returns ErrBucketNotFound if the bucket doesn't exist.
-	List(ctx context.Context, opts ListOptions) (ListPage, error)
+	// List returns one page of the objects whose keys start with prefix,
+	// which may be empty. It returns ErrBucketNotFound if the bucket doesn't
+	// exist.
+	List(ctx context.Context, prefix string, opts ...ListOption) (ListPage, error)
 }
 
 // Copier is a Bucket that can copy objects without reading them. Use Copy,
 // which falls back to reading and writing them.
 type Copier interface {
 	// Copy copies src to dst and returns dst's info. It returns ErrNotFound
-	// if src doesn't exist, and ErrPreconditionFailed if opts' conditions
-	// don't hold for dst.
-	Copy(ctx context.Context, dst, src string, opts CopyOptions) (ObjectInfo, error)
+	// if src doesn't exist, and ErrPreconditionFailed if a condition doesn't
+	// hold for dst.
+	Copy(ctx context.Context, dst, src string, opts ...CopyOption) (ObjectInfo, error)
 }
 
 // BatchDeleter is a Bucket that can delete many objects per request. Use

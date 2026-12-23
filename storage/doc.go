@@ -7,13 +7,16 @@
 //
 // A Bucket stores objects by key. Every object has a Version, an opaque token
 // that changes whenever the object does: the ETag on S3, and the generation on
-// Google Cloud Storage. Pass a Version back as PutOptions.IfMatch to write
-// only if nobody else has, which is how callers build compare-and-swap,
-// leases and leader election on object storage. Check that a bucket really
-// enforces these conditions with CheckConditionalWrites.
+// Google Cloud Storage. Pass a Version back with IfMatch to write only if
+// nobody else has, which is how callers build compare-and-swap, leases and
+// leader election on object storage. Check that a bucket really enforces
+// these conditions with CheckConditionalWrites.
 //
 // Versions are safe to hand to HTTP clients as entity tags through ETag, and
 // every adapter accepts the quoted form back.
+//
+// Methods take options such as Range, Metadata, IfMatch and Limit. When
+// two options set the same thing, the later one wins.
 //
 // Put streams its body, and takes -1 as the size of a body whose length is
 // unknown. Objects can carry custom metadata, which ValidateMetadata limits

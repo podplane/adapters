@@ -63,7 +63,7 @@ func Run(t *testing.T, b storage.Bucket) {
 // that a rewrite changes its version.
 func testPutGetHead(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
-	put, err := storage.PutBytes(t.Context(), b, key, []byte("hello"), storage.PutOptions{ContentType: "text/plain"})
+	put, err := storage.PutBytes(t.Context(), b, key, []byte("hello"), storage.ContentType("text/plain"))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -115,7 +115,7 @@ func testLargeObject(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "large"
 	want := make([]byte, 6<<20+7) // Over S3's 5 MiB multipart threshold.
 	_, _ = rand.Read(want)
-	if _, err := storage.PutBytes(t.Context(), b, key, want, storage.PutOptions{}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, key, want); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	got, info, err := storage.ReadAll(t.Context(), b, key)
@@ -132,7 +132,7 @@ func testLargeObject(t *testing.T, b storage.Bucket, prefix string) {
 func testUnknownSize(t *testing.T, b storage.Bucket, prefix string) {
 	for _, want := range []string{"", "hello"} {
 		key := prefix + "object-" + string(rune('0'+len(want)))
-		info, err := b.Put(t.Context(), key, unseekable(want), -1, storage.PutOptions{})
+		info, err := b.Put(t.Context(), key, unseekable(want), -1)
 		if err != nil {
 			t.Fatalf("Put(%q) of unknown size: %v", want, err)
 		}
@@ -146,7 +146,7 @@ func testUnknownSize(t *testing.T, b storage.Bucket, prefix string) {
 			t.Errorf("Head returned %+v, want size %d and version %s", head, len(want), info.Version)
 		}
 	}
-	if _, err := b.Put(t.Context(), prefix+"invalid", unseekable("x"), -2, storage.PutOptions{}); err == nil {
+	if _, err := b.Put(t.Context(), prefix+"invalid", unseekable("x"), -2); err == nil {
 		t.Error("Put with size -2 succeeded, want an error")
 	}
 }
@@ -160,13 +160,13 @@ func testLargeUnknownSize(t *testing.T, b storage.Bucket, prefix string) {
 	_, _ = rand.Read(data)
 	// Change the data on every write, because S3 versions hash it.
 	writes := byte(0)
-	put := func(opts storage.PutOptions) (storage.ObjectInfo, error) {
+	put := func(opts ...storage.PutOption) (storage.ObjectInfo, error) {
 		writes++
 		data[0] = writes
-		return b.Put(t.Context(), key, io.MultiReader(bytes.NewReader(data)), -1, opts)
+		return b.Put(t.Context(), key, io.MultiReader(bytes.NewReader(data)), -1, opts...)
 	}
 
-	first, err := put(storage.PutOptions{IfNotExist: true})
+	first, err := put(storage.IfNotExist())
 	if err != nil {
 		t.Fatalf("creating %s: %v", key, err)
 	}
@@ -181,14 +181,14 @@ func testLargeUnknownSize(t *testing.T, b storage.Bucket, prefix string) {
 	if !bytes.Equal(got, want) || info.Version != first.Version {
 		t.Errorf("Get read %d bytes with version %s, want the %d bytes written with version %s", len(got), info.Version, len(want), first.Version)
 	}
-	if _, err := put(storage.PutOptions{IfNotExist: true}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := put(storage.IfNotExist()); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("creating %s again returned %v, want ErrPreconditionFailed", key, err)
 	}
-	second, err := put(storage.PutOptions{IfMatch: first.Version})
+	second, err := put(storage.IfMatch(first.Version))
 	if err != nil {
 		t.Fatalf("writing %s with its current version: %v", key, err)
 	}
-	if _, err := put(storage.PutOptions{IfMatch: first.Version}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := put(storage.IfMatch(first.Version)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("writing %s with a stale version returned %v, want ErrPreconditionFailed", key, err)
 	}
 	if head := mustHead(t, b, key); head.Version != second.Version {
@@ -201,7 +201,7 @@ func testLargeUnknownSize(t *testing.T, b storage.Bucket, prefix string) {
 func testMetadata(t *testing.T, b storage.Bucket, prefix string) {
 	key, dst := prefix+"object", prefix+"copy"
 	md := map[string]string{"podplane-seed": "complete", "a-1": "Mixed Case: ~!"}
-	put, err := storage.PutBytes(t.Context(), b, key, []byte("x"), storage.PutOptions{Metadata: md})
+	put, err := storage.PutBytes(t.Context(), b, key, []byte("x"), storage.Metadata(md))
 	if err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -214,12 +214,12 @@ func testMetadata(t *testing.T, b storage.Bucket, prefix string) {
 	if _, info, err := storage.ReadAll(t.Context(), b, key); err != nil || info.Metadata != nil {
 		t.Errorf("Get returned metadata %v, %v, want none: only Head, Put and Copy report it", info.Metadata, err)
 	}
-	page, err := b.List(t.Context(), storage.ListOptions{Prefix: key})
+	page, err := b.List(t.Context(), key)
 	if err != nil || len(page.Objects) != 1 || page.Objects[0].Metadata != nil {
 		t.Errorf("List returned %+v, %v, want one object without metadata", page.Objects, err)
 	}
 
-	copied, err := storage.Copy(t.Context(), b, dst, key, storage.CopyOptions{})
+	copied, err := storage.Copy(t.Context(), b, dst, key)
 	if err != nil {
 		t.Fatalf("Copy: %v", err)
 	}
@@ -233,7 +233,7 @@ func testMetadata(t *testing.T, b storage.Bucket, prefix string) {
 	}
 
 	invalid := prefix + "invalid"
-	if _, err := storage.PutBytes(t.Context(), b, invalid, []byte("x"), storage.PutOptions{Metadata: map[string]string{"Upper": "x"}}); !errors.Is(err, storage.ErrInvalidMetadata) {
+	if _, err := storage.PutBytes(t.Context(), b, invalid, []byte("x"), storage.Metadata(map[string]string{"Upper": "x"})); !errors.Is(err, storage.ErrInvalidMetadata) {
 		t.Errorf("Put with an uppercase metadata key returned %v, want ErrInvalidMetadata", err)
 	}
 	if _, err := b.Head(t.Context(), invalid); !errors.Is(err, storage.ErrNotFound) {
@@ -256,7 +256,7 @@ func testUnusualKeys(t *testing.T, b storage.Bucket, prefix string) {
 			t.Errorf("Get(%q) read %q, want %q", key, data, key)
 		}
 	}
-	if got := listKeys(t, b, storage.ListOptions{Prefix: prefix}); !slices.Equal(got, sorted(keys)) {
+	if got := listKeys(t, b, prefix); !slices.Equal(got, sorted(keys)) {
 		t.Errorf("List returned %q, want %q", got, sorted(keys))
 	}
 }
@@ -265,13 +265,13 @@ func testUnusualKeys(t *testing.T, b storage.Bucket, prefix string) {
 // ErrNotFound.
 func testNotFound(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "missing"
-	if _, _, err := b.Get(t.Context(), key, storage.GetOptions{}); !errors.Is(err, storage.ErrNotFound) {
+	if _, _, err := b.Get(t.Context(), key); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("Get of a missing object returned %v, want ErrNotFound", err)
 	}
 	if _, err := b.Head(t.Context(), key); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("Head of a missing object returned %v, want ErrNotFound", err)
 	}
-	if _, err := storage.Copy(t.Context(), b, prefix+"dst", key, storage.CopyOptions{}); !errors.Is(err, storage.ErrNotFound) {
+	if _, err := storage.Copy(t.Context(), b, prefix+"dst", key); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("Copy of a missing object returned %v, want ErrNotFound", err)
 	}
 }
@@ -291,7 +291,7 @@ func testRange(t *testing.T, b storage.Bucket, prefix string) {
 		{9, 1, "9"},
 	}
 	for _, tc := range tests {
-		r, info, err := b.Get(t.Context(), key, storage.GetOptions{Offset: tc.offset, Length: tc.length})
+		r, info, err := b.Get(t.Context(), key, storage.Range(tc.offset, tc.length))
 		if err != nil {
 			t.Errorf("Get(offset %d, length %d): %v", tc.offset, tc.length, err)
 			continue
@@ -306,7 +306,7 @@ func testRange(t *testing.T, b storage.Bucket, prefix string) {
 			t.Errorf("Get(offset %d, length %d) read %q with size %d, want %q with the whole object's size 10", tc.offset, tc.length, got.String(), info.Size, tc.want)
 		}
 	}
-	if _, _, err := b.Get(t.Context(), key, storage.GetOptions{Offset: 10}); !errors.Is(err, storage.ErrInvalidRange) {
+	if _, _, err := b.Get(t.Context(), key, storage.Range(10, 0)); !errors.Is(err, storage.ErrInvalidRange) {
 		t.Errorf("Get at offset 10 of a 10-byte object returned %v, want ErrInvalidRange", err)
 	}
 }
@@ -315,10 +315,10 @@ func testRange(t *testing.T, b storage.Bucket, prefix string) {
 // after that.
 func testIfNotExist(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
-	if _, err := storage.PutBytes(t.Context(), b, key, []byte("first"), storage.PutOptions{IfNotExist: true}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, key, []byte("first"), storage.IfNotExist()); err != nil {
 		t.Fatalf("creating %s: %v", key, err)
 	}
-	if _, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.PutOptions{IfNotExist: true}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.IfNotExist()); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("creating %s again returned %v, want ErrPreconditionFailed", key, err)
 	}
 	if data := mustRead(t, b, key); data != "first" {
@@ -331,7 +331,7 @@ func testIfNotExist(t *testing.T, b storage.Bucket, prefix string) {
 func testIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	first := mustPut(t, b, key, "first")
-	second, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.PutOptions{IfMatch: first.Version})
+	second, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.IfMatch(first.Version))
 	if err != nil {
 		t.Fatalf("writing %s with its current version: %v", key, err)
 	}
@@ -342,7 +342,7 @@ func testIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 		t.Errorf("Head returned version %s, want the %s Put returned", head.Version, second.Version)
 	}
 
-	if _, err := storage.PutBytes(t.Context(), b, key, []byte("stale"), storage.PutOptions{IfMatch: first.Version}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.PutBytes(t.Context(), b, key, []byte("stale"), storage.IfMatch(first.Version)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("writing %s with a stale version returned %v, want ErrPreconditionFailed", key, err)
 	}
 	if data := mustRead(t, b, key); data != "second" {
@@ -350,7 +350,7 @@ func testIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 	}
 
 	missing := prefix + "missing"
-	if _, err := storage.PutBytes(t.Context(), b, missing, []byte("x"), storage.PutOptions{IfMatch: first.Version}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.PutBytes(t.Context(), b, missing, []byte("x"), storage.IfMatch(first.Version)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("writing missing %s with IfMatch returned %v, want ErrPreconditionFailed", missing, err)
 	}
 	if _, err := b.Head(t.Context(), missing); !errors.Is(err, storage.ErrNotFound) {
@@ -363,14 +363,14 @@ func testIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 func testQuotedVersion(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	v := storage.Version(storage.ETag(mustPut(t, b, key, "first").Version))
-	next, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.PutOptions{IfMatch: v})
+	next, err := storage.PutBytes(t.Context(), b, key, []byte("second"), storage.IfMatch(v))
 	if err != nil {
 		t.Fatalf("writing with quoted version %s: %v", v, err)
 	}
-	if _, err := storage.PutBytes(t.Context(), b, key, []byte("stale"), storage.PutOptions{IfMatch: v}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.PutBytes(t.Context(), b, key, []byte("stale"), storage.IfMatch(v)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("writing with a stale quoted version returned %v, want ErrPreconditionFailed", err)
 	}
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{IfMatch: storage.Version(storage.ETag(next.Version))}); err != nil {
+	if err := b.Delete(t.Context(), key, storage.IfMatch(storage.Version(storage.ETag(next.Version)))); err != nil {
 		t.Errorf("deleting with a quoted version: %v", err)
 	}
 }
@@ -380,7 +380,7 @@ func testQuotedVersion(t *testing.T, b storage.Bucket, prefix string) {
 func testConflictingConditions(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	v := mustPut(t, b, key, "x").Version
-	if _, err := storage.PutBytes(t.Context(), b, key, []byte("y"), storage.PutOptions{IfMatch: v, IfNotExist: true}); err == nil {
+	if _, err := storage.PutBytes(t.Context(), b, key, []byte("y"), storage.IfMatch(v), storage.IfNotExist()); err == nil {
 		t.Error("Put with both IfMatch and IfNotExist succeeded, want an error")
 	}
 }
@@ -391,7 +391,7 @@ func testConcurrentIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	v := mustPut(t, b, key, "start").Version
 	wins := race(t, func(i int) error {
-		_, err := storage.PutBytes(t.Context(), b, key, []byte{byte('a' + i)}, storage.PutOptions{IfMatch: v})
+		_, err := storage.PutBytes(t.Context(), b, key, []byte{byte('a' + i)}, storage.IfMatch(v))
 		return err
 	})
 	if wins != 1 {
@@ -403,7 +403,7 @@ func testConcurrentIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 func testConcurrentIfNotExist(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	wins := race(t, func(i int) error {
-		_, err := storage.PutBytes(t.Context(), b, key, []byte{byte('a' + i)}, storage.PutOptions{IfNotExist: true})
+		_, err := storage.PutBytes(t.Context(), b, key, []byte{byte('a' + i)}, storage.IfNotExist())
 		return err
 	})
 	if wins != 1 {
@@ -442,13 +442,13 @@ func race(t *testing.T, write func(i int) error) (wins int) {
 func testDelete(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	mustPut(t, b, key, "x")
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{}); err != nil {
+	if err := b.Delete(t.Context(), key); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := b.Head(t.Context(), key); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("Head after Delete returned %v, want ErrNotFound", err)
 	}
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{}); err != nil {
+	if err := b.Delete(t.Context(), key); err != nil {
 		t.Errorf("deleting a missing object returned %v, want nil", err)
 	}
 }
@@ -459,19 +459,19 @@ func testDeleteIfMatch(t *testing.T, b storage.Bucket, prefix string) {
 	key := prefix + "object"
 	first := mustPut(t, b, key, "first")
 	second := mustPut(t, b, key, "second")
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{IfMatch: first.Version}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if err := b.Delete(t.Context(), key, storage.IfMatch(first.Version)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("deleting with a stale version returned %v, want ErrPreconditionFailed", err)
 	}
 	if data := mustRead(t, b, key); data != "second" {
 		t.Errorf("%s holds %q after a failed delete, want %q", key, data, "second")
 	}
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{IfMatch: second.Version}); err != nil {
+	if err := b.Delete(t.Context(), key, storage.IfMatch(second.Version)); err != nil {
 		t.Fatalf("deleting with the current version: %v", err)
 	}
 	if _, err := b.Head(t.Context(), key); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("Head after a conditional delete returned %v, want ErrNotFound", err)
 	}
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{IfMatch: second.Version}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if err := b.Delete(t.Context(), key, storage.IfMatch(second.Version)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("conditionally deleting a missing object returned %v, want ErrPreconditionFailed", err)
 	}
 }
@@ -484,7 +484,7 @@ func testList(t *testing.T, b storage.Bucket, prefix string) {
 		info := mustPut(t, b, prefix+key, key)
 		want[info.Key] = info
 	}
-	page, err := b.List(t.Context(), storage.ListOptions{Prefix: prefix + "a/"})
+	page, err := b.List(t.Context(), prefix+"a/")
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -507,7 +507,7 @@ func testListDelimiter(t *testing.T, b storage.Bucket, prefix string) {
 	for _, key := range []string{"a/1", "a/b/2", "b/3", "c", "d/4", "e"} {
 		mustPut(t, b, prefix+key, key)
 	}
-	page, err := b.List(t.Context(), storage.ListOptions{Prefix: prefix, Delimiter: "/"})
+	page, err := b.List(t.Context(), prefix, storage.Delimiter("/"))
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -519,9 +519,10 @@ func testListDelimiter(t *testing.T, b storage.Bucket, prefix string) {
 
 	// Paging one result at a time must still visit each once.
 	var keys, prefixes []string
-	opts := storage.ListOptions{Prefix: prefix, Delimiter: "/", Limit: 1}
+	opts := []storage.ListOption{storage.Delimiter("/"), storage.Limit(1)}
+	var token string
 	for range 20 {
-		page, err := b.List(t.Context(), opts)
+		page, err := b.List(t.Context(), prefix, append(opts, storage.PageToken(token))...)
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
@@ -530,7 +531,7 @@ func testListDelimiter(t *testing.T, b storage.Bucket, prefix string) {
 		if page.NextPageToken == "" {
 			break
 		}
-		opts.PageToken = page.NextPageToken
+		token = page.NextPageToken
 	}
 	if !slices.Equal(keys, wantKeys) || !slices.Equal(prefixes, wantPrefixes) {
 		t.Errorf("paging one result at a time returned keys %q and prefixes %q, want %q and %q", keys, prefixes, wantKeys, wantPrefixes)
@@ -547,9 +548,10 @@ func testListPages(t *testing.T, b storage.Bucket, prefix string) {
 	}
 	var pages int
 	var got []string
-	opts := storage.ListOptions{Prefix: prefix, Limit: 3}
+	opts := []storage.ListOption{storage.Limit(3)}
+	var token string
 	for {
-		page, err := b.List(t.Context(), opts)
+		page, err := b.List(t.Context(), prefix, append(opts, storage.PageToken(token))...)
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
@@ -561,12 +563,12 @@ func testListPages(t *testing.T, b storage.Bucket, prefix string) {
 		if page.NextPageToken == "" || pages > len(want) {
 			break
 		}
-		opts.PageToken = page.NextPageToken
+		token = page.NextPageToken
 	}
 	if !slices.Equal(got, want) || pages < 3 {
 		t.Errorf("listing 3 at a time returned %q over %d pages, want %q over at least 3", got, pages, want)
 	}
-	if got := listKeys(t, b, storage.ListOptions{Prefix: prefix, Limit: 2}); !slices.Equal(got, want) {
+	if got := listKeys(t, b, prefix, storage.Limit(2)); !slices.Equal(got, want) {
 		t.Errorf("Objects returned %q, want %q", got, want)
 	}
 }
@@ -575,10 +577,10 @@ func testListPages(t *testing.T, b storage.Bucket, prefix string) {
 // destination's conditions.
 func testCopy(t *testing.T, b storage.Bucket, prefix string) {
 	src, dst := prefix+"src", prefix+"dst"
-	if _, err := storage.PutBytes(t.Context(), b, src, []byte("copied"), storage.PutOptions{ContentType: "text/plain"}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, src, []byte("copied"), storage.ContentType("text/plain")); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	copied, err := storage.Copy(t.Context(), b, dst, src, storage.CopyOptions{IfNotExist: true})
+	copied, err := storage.Copy(t.Context(), b, dst, src, storage.IfNotExist())
 	if err != nil {
 		t.Fatalf("Copy: %v", err)
 	}
@@ -592,16 +594,16 @@ func testCopy(t *testing.T, b storage.Bucket, prefix string) {
 	if string(data) != "copied" || info.ContentType != "text/plain" || info.Version != copied.Version {
 		t.Errorf("copy holds %q with %+v, want %q, content type text/plain and version %s", data, info, "copied", copied.Version)
 	}
-	if _, err := storage.Copy(t.Context(), b, dst, src, storage.CopyOptions{IfNotExist: true}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.Copy(t.Context(), b, dst, src, storage.IfNotExist()); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("copying over an existing object with IfNotExist returned %v, want ErrPreconditionFailed", err)
 	}
-	if _, err := storage.Copy(t.Context(), b, dst, src, storage.CopyOptions{IfMatch: copied.Version}); err != nil {
+	if _, err := storage.Copy(t.Context(), b, dst, src, storage.IfMatch(copied.Version)); err != nil {
 		t.Errorf("copying with the destination's version: %v", err)
 	}
 
 	stale := mustPut(t, b, dst, "overwritten").Version
 	mustPut(t, b, dst, "overwritten again")
-	if _, err := storage.Copy(t.Context(), b, dst, src, storage.CopyOptions{IfMatch: stale}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.Copy(t.Context(), b, dst, src, storage.IfMatch(stale)); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("copying with a stale destination version returned %v, want ErrPreconditionFailed", err)
 	}
 }
@@ -617,7 +619,7 @@ func testDeleteBatch(t *testing.T, b storage.Bucket, prefix string) {
 	if err := storage.DeleteBatch(t.Context(), b, keys); err != nil {
 		t.Fatalf("DeleteBatch: %v", err)
 	}
-	if got := listKeys(t, b, storage.ListOptions{Prefix: prefix}); len(got) != 0 {
+	if got := listKeys(t, b, prefix); len(got) != 0 {
 		t.Errorf("objects %q remain after DeleteBatch", got)
 	}
 }
@@ -641,7 +643,7 @@ func unseekable(s string) io.Reader {
 // mustPut writes an object.
 func mustPut(t *testing.T, b storage.Bucket, key, data string) storage.ObjectInfo {
 	t.Helper()
-	info, err := storage.PutBytes(t.Context(), b, key, []byte(data), storage.PutOptions{})
+	info, err := storage.PutBytes(t.Context(), b, key, []byte(data))
 	if err != nil {
 		t.Fatalf("Put(%q): %v", key, err)
 	}
@@ -668,13 +670,13 @@ func mustHead(t *testing.T, b storage.Bucket, key string) storage.ObjectInfo {
 	return info
 }
 
-// listKeys lists every key matching opts with storage.Objects.
-func listKeys(t *testing.T, b storage.Bucket, opts storage.ListOptions) []string {
+// listKeys lists every key under prefix with storage.Objects.
+func listKeys(t *testing.T, b storage.Bucket, prefix string, opts ...storage.ListOption) []string {
 	t.Helper()
 	var keys []string
-	for obj, err := range storage.Objects(t.Context(), b, opts) {
+	for obj, err := range storage.Objects(t.Context(), b, prefix, opts...) {
 		if err != nil {
-			t.Fatalf("listing %s: %v", opts.Prefix, err)
+			t.Fatalf("listing %s: %v", prefix, err)
 		}
 		keys = append(keys, obj.Key)
 	}

@@ -52,12 +52,12 @@ func TestSeaweedFS(t *testing.T) {
 	t.Run("MissingBucket", func(t *testing.T) {
 		// A missing bucket is a configuration error, not a missing object.
 		missing := awss3.NewFromClient(client, awss3.Config{Bucket: "missing"})
-		_, _, err := missing.Get(t.Context(), "key", storage.GetOptions{})
+		_, _, err := missing.Get(t.Context(), "key")
 		var apiErr smithy.APIError
 		if !errors.Is(err, storage.ErrBucketNotFound) || errors.Is(err, storage.ErrNotFound) || !errors.As(err, &apiErr) {
 			t.Errorf("Get from a missing bucket returned %v, want ErrBucketNotFound wrapping the SDK's error", err)
 		}
-		if _, err := missing.List(t.Context(), storage.ListOptions{}); !errors.Is(err, storage.ErrBucketNotFound) {
+		if _, err := missing.List(t.Context(), ""); !errors.Is(err, storage.ErrBucketNotFound) {
 			t.Errorf("List of a missing bucket returned %v, want ErrBucketNotFound", err)
 		}
 	})
@@ -70,7 +70,7 @@ func TestSeaweedFS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := storage.PutBytes(t.Context(), b, "new/object", []byte("x"), storage.PutOptions{}); err != nil {
+		if _, err := storage.PutBytes(t.Context(), b, "new/object", []byte("x")); err != nil {
 			t.Errorf("Put through a Bucket from New: %v", err)
 		}
 	})
@@ -98,14 +98,14 @@ func TestAWS(t *testing.T) {
 func testUnseekableBody(t *testing.T, b storage.Bucket) {
 	key := "unseekable/" + strings.ReplaceAll(t.Name(), "/", "-")
 	body := io.MultiReader(strings.NewReader("hello, "), strings.NewReader("world"))
-	if _, err := b.Put(t.Context(), key, body, 12, storage.PutOptions{IfNotExist: true}); err != nil {
+	if _, err := b.Put(t.Context(), key, body, 12, storage.IfNotExist()); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 	data, _, err := storage.ReadAll(t.Context(), b, key)
 	if err != nil || string(data) != "hello, world" {
 		t.Errorf("Get returned %q, %v, want %q", data, err, "hello, world")
 	}
-	if err := b.Delete(t.Context(), key, storage.DeleteOptions{}); err != nil {
+	if err := b.Delete(t.Context(), key); err != nil {
 		t.Error(err)
 	}
 }

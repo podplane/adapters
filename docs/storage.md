@@ -29,7 +29,7 @@ data, info, err := storage.ReadAll(ctx, b, "state.json")
 if err != nil {
 	return err
 }
-_, err = storage.PutBytes(ctx, b, "state.json", update(data), storage.PutOptions{IfMatch: info.Version})
+_, err = storage.PutBytes(ctx, b, "state.json", update(data), storage.IfMatch(info.Version))
 if errors.Is(err, storage.ErrPreconditionFailed) {
 	// Someone else wrote it first: read it again and retry.
 }
@@ -57,7 +57,7 @@ should list one object at startup, so a misconfigured bucket name fails then
 rather than looking empty:
 
 ```go
-if _, err := b.List(ctx, storage.ListOptions{Limit: 1}); err != nil {
+if _, err := b.List(ctx, "", storage.Limit(1)); err != nil {
 	return err
 }
 ```
@@ -74,8 +74,8 @@ where it exists and fall back to `Get`, `Put` and `Delete` where it doesn't.
 - `Put` streams its body. Pass -1 as the size when you don't know it, such as
   for a network stream, and the adapter uses a multipart or resumable upload if
   the body turns out to need one.
-- Objects can carry custom metadata in `PutOptions.Metadata`, limited by
-  `storage.ValidateMetadata` to lowercase keys and ASCII values that every
+- Objects can carry custom metadata, written with `storage.Metadata`, limited
+  by `storage.ValidateMetadata` to lowercase keys and ASCII values that every
   provider returns unchanged. `Head` reports it, but `Get` and `List` don't.
 - `storage.WithPrefix` keeps a caller's objects under a key prefix, such as one
   per tenant.

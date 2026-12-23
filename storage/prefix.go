@@ -51,8 +51,8 @@ type prefixedBatchDeleter struct{ *prefixed }
 type prefixedCopierBatchDeleter struct{ *prefixed }
 
 // Get opens the object at the prefixed key.
-func (p *prefixed) Get(ctx context.Context, key string, opts GetOptions) (io.ReadCloser, ObjectInfo, error) {
-	r, info, err := p.b.Get(ctx, p.prefix+key, opts)
+func (p *prefixed) Get(ctx context.Context, key string, opts ...GetOption) (io.ReadCloser, ObjectInfo, error) {
+	r, info, err := p.b.Get(ctx, p.prefix+key, opts...)
 	return r, p.strip(info), err
 }
 
@@ -63,20 +63,19 @@ func (p *prefixed) Head(ctx context.Context, key string) (ObjectInfo, error) {
 }
 
 // Put writes the object at the prefixed key.
-func (p *prefixed) Put(ctx context.Context, key string, body io.Reader, size int64, opts PutOptions) (ObjectInfo, error) {
-	info, err := p.b.Put(ctx, p.prefix+key, body, size, opts)
+func (p *prefixed) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...PutOption) (ObjectInfo, error) {
+	info, err := p.b.Put(ctx, p.prefix+key, body, size, opts...)
 	return p.strip(info), err
 }
 
 // Delete deletes the object at the prefixed key.
-func (p *prefixed) Delete(ctx context.Context, key string, opts DeleteOptions) error {
-	return p.b.Delete(ctx, p.prefix+key, opts)
+func (p *prefixed) Delete(ctx context.Context, key string, opts ...DeleteOption) error {
+	return p.b.Delete(ctx, p.prefix+key, opts...)
 }
 
 // List lists objects under the prefix, without it in their keys.
-func (p *prefixed) List(ctx context.Context, opts ListOptions) (ListPage, error) {
-	opts.Prefix = p.prefix + opts.Prefix
-	page, err := p.b.List(ctx, opts)
+func (p *prefixed) List(ctx context.Context, prefix string, opts ...ListOption) (ListPage, error) {
+	page, err := p.b.List(ctx, p.prefix+prefix, opts...)
 	for i := range page.Objects {
 		page.Objects[i] = p.strip(page.Objects[i])
 	}
@@ -93,8 +92,8 @@ func (p *prefixed) strip(info ObjectInfo) ObjectInfo {
 }
 
 // copy copies between prefixed keys. b must be a Copier.
-func (p *prefixed) copy(ctx context.Context, dst, src string, opts CopyOptions) (ObjectInfo, error) {
-	info, err := p.b.(Copier).Copy(ctx, p.prefix+dst, p.prefix+src, opts)
+func (p *prefixed) copy(ctx context.Context, dst, src string, opts ...CopyOption) (ObjectInfo, error) {
+	info, err := p.b.(Copier).Copy(ctx, p.prefix+dst, p.prefix+src, opts...)
 	return p.strip(info), err
 }
 
@@ -118,8 +117,8 @@ func (p *prefixed) deleteBatch(ctx context.Context, keys []string) error {
 }
 
 // Copy copies between prefixed keys natively.
-func (p prefixedCopier) Copy(ctx context.Context, dst, src string, opts CopyOptions) (ObjectInfo, error) {
-	return p.copy(ctx, dst, src, opts)
+func (p prefixedCopier) Copy(ctx context.Context, dst, src string, opts ...CopyOption) (ObjectInfo, error) {
+	return p.copy(ctx, dst, src, opts...)
 }
 
 // DeleteBatch deletes prefixed keys natively.
@@ -128,8 +127,8 @@ func (p prefixedBatchDeleter) DeleteBatch(ctx context.Context, keys []string) er
 }
 
 // Copy copies between prefixed keys natively.
-func (p prefixedCopierBatchDeleter) Copy(ctx context.Context, dst, src string, opts CopyOptions) (ObjectInfo, error) {
-	return p.copy(ctx, dst, src, opts)
+func (p prefixedCopierBatchDeleter) Copy(ctx context.Context, dst, src string, opts ...CopyOption) (ObjectInfo, error) {
+	return p.copy(ctx, dst, src, opts...)
 }
 
 // DeleteBatch deletes prefixed keys natively.

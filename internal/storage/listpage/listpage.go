@@ -11,19 +11,20 @@ import (
 	"github.com/podplane/adapters/storage"
 )
 
-// defaultLimit is how many results a page holds when ListOptions.Limit is
-// zero, matching S3.
+// defaultLimit is how many results a page holds without a Limit, matching
+// S3.
 const defaultLimit = 1000
 
-// FromKeys returns the page of keys that opts selects, describing each object
-// with info. Keys may be in any order and may include keys outside
-// opts.Prefix. A page token is the last key or prefix of the page before.
-func FromKeys(keys []string, opts storage.ListOptions, info func(key string) storage.ObjectInfo) storage.ListPage {
+// FromKeys returns the page of keys under prefix that opts selects,
+// describing each object with info. Keys may be in any order and may include
+// keys outside prefix. A page token is the last key or prefix of the page
+// before.
+func FromKeys(keys []string, prefix string, opts storage.ListOptions, info func(key string) storage.ObjectInfo) storage.ListPage {
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = defaultLimit
 	}
-	keys = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return !strings.HasPrefix(key, opts.Prefix) })
+	keys = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return !strings.HasPrefix(key, prefix) })
 	slices.Sort(keys)
 
 	var page storage.ListPage
@@ -34,8 +35,8 @@ func FromKeys(keys []string, opts storage.ListOptions, info func(key string) sto
 			continue
 		}
 		next := key
-		if i := strings.Index(key[len(opts.Prefix):], opts.Delimiter); opts.Delimiter != "" && i >= 0 {
-			next = key[:len(opts.Prefix)+i+len(opts.Delimiter)]
+		if i := strings.Index(key[len(prefix):], opts.Delimiter); opts.Delimiter != "" && i >= 0 {
+			next = key[:len(prefix)+i+len(opts.Delimiter)]
 			if len(page.Prefixes) > 0 && page.Prefixes[len(page.Prefixes)-1] == next {
 				continue
 			}

@@ -46,10 +46,10 @@ func TestFloci(t *testing.T) {
 	t.Run("GzipEncoded", func(t *testing.T) { testGzipEncoded(t, client, b, bucket, false) })
 	t.Run("MissingBucket", func(t *testing.T) {
 		missing := googlecloudstorage.NewFromClient(client, googlecloudstorage.Config{Bucket: "missing"})
-		if _, err := missing.List(t.Context(), storage.ListOptions{}); !errors.Is(err, storage.ErrBucketNotFound) {
+		if _, err := missing.List(t.Context(), ""); !errors.Is(err, storage.ErrBucketNotFound) {
 			t.Errorf("List of a missing bucket returned %v, want ErrBucketNotFound", err)
 		}
-		if _, err := storage.PutBytes(t.Context(), missing, "key", []byte("x"), storage.PutOptions{}); !errors.Is(err, storage.ErrBucketNotFound) {
+		if _, err := storage.PutBytes(t.Context(), missing, "key", []byte("x")); !errors.Is(err, storage.ErrBucketNotFound) {
 			t.Errorf("Put to a missing bucket returned %v, want ErrBucketNotFound", err)
 		}
 	})
@@ -98,7 +98,7 @@ func testJSONReads(t *testing.T, client *gcs.Client, bucket string) {
 
 	key := "storagetest/json-reads/" + rand.Text()
 	writeGzip(t, client, bucket, key, "text/plain")
-	if r, _, err := jsonBucket.Get(t.Context(), key, storage.GetOptions{}); err == nil {
+	if r, _, err := jsonBucket.Get(t.Context(), key); err == nil {
 		_ = r.Close()
 		t.Error("Get of a gzip-encoded object through JSON reads succeeded, want an error")
 	}
@@ -126,7 +126,7 @@ func testGzipEncoded(t *testing.T, client *gcs.Client, b *googlecloudstorage.Buc
 	}
 	key = "storagetest/gzip/" + rand.Text()
 	writeGzip(t, client, bucket, key, "application/gzip")
-	if r, _, err := b.Get(t.Context(), key, storage.GetOptions{}); err == nil {
+	if r, _, err := b.Get(t.Context(), key); err == nil {
 		_ = r.Close()
 		t.Error("Get of a doubly gzipped object succeeded, want an error")
 	}

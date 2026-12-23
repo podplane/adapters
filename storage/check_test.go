@@ -21,37 +21,41 @@ import (
 type noConditions struct{ storage.Bucket }
 
 // Put writes without any conditions.
-func (n noConditions) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
-	return n.Bucket.Put(ctx, key, body, size, storage.PutOptions{ContentType: opts.ContentType})
+func (n noConditions) Put(ctx context.Context, key string, body io.Reader, size int64, _ ...storage.PutOption) (storage.ObjectInfo, error) {
+	return n.Bucket.Put(ctx, key, body, size)
 }
 
 // noIfMatch ignores IfMatch but enforces IfNotExist.
 type noIfMatch struct{ storage.Bucket }
 
 // Put writes without IfMatch.
-func (n noIfMatch) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
-	opts.IfMatch = ""
-	return n.Bucket.Put(ctx, key, body, size, opts)
+func (n noIfMatch) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...storage.PutOption) (storage.ObjectInfo, error) {
+	if storage.NewPutOptions(opts...).IfNotExist {
+		return n.Bucket.Put(ctx, key, body, size, storage.IfNotExist())
+	}
+	return n.Bucket.Put(ctx, key, body, size)
 }
 
 // noIfNotExist ignores IfNotExist but enforces IfMatch.
 type noIfNotExist struct{ storage.Bucket }
 
 // Put writes without IfNotExist.
-func (n noIfNotExist) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
-	opts.IfNotExist = false
-	return n.Bucket.Put(ctx, key, body, size, opts)
+func (n noIfNotExist) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...storage.PutOption) (storage.ObjectInfo, error) {
+	if v := storage.NewPutOptions(opts...).IfMatch; v != "" {
+		return n.Bucket.Put(ctx, key, body, size, storage.IfMatch(v))
+	}
+	return n.Bucket.Put(ctx, key, body, size)
 }
 
 // dropsCreates reports creates as successful without storing anything.
 type dropsCreates struct{ storage.Bucket }
 
 // Put discards IfNotExist writes.
-func (d dropsCreates) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
-	if opts.IfNotExist {
+func (d dropsCreates) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...storage.PutOption) (storage.ObjectInfo, error) {
+	if storage.NewPutOptions(opts...).IfNotExist {
 		return storage.ObjectInfo{Key: key, Version: "dropped"}, nil
 	}
-	return d.Bucket.Put(ctx, key, body, size, opts)
+	return d.Bucket.Put(ctx, key, body, size, opts...)
 }
 
 // changesVersions returns versions from Head that its Put doesn't accept,
@@ -97,7 +101,7 @@ func TestCheckConditionalWrites(t *testing.T) {
 // object already exists.
 func TestCheckConditionalWritesReusesProbe(t *testing.T) {
 	b := &memory.Bucket{}
-	if _, err := storage.PutBytes(t.Context(), b, "probe", []byte("existing"), storage.PutOptions{}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, "probe", []byte("existing")); err != nil {
 		t.Fatal(err)
 	}
 	if err := storage.CheckConditionalWrites(t.Context(), b, "probe"); err != nil {
@@ -122,15 +126,15 @@ type interferes struct {
 }
 
 // Put writes the key unconditionally before the first IfMatch write.
-func (i *interferes) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
-	if opts.IfMatch != "" {
+func (i *interferes) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...storage.PutOption) (storage.ObjectInfo, error) {
+	if storage.NewPutOptions(opts...).IfMatch != "" {
 		var err error
-		i.once.Do(func() { _, err = storage.PutBytes(ctx, i.Bucket, key, []byte("other checker"), storage.PutOptions{}) })
+		i.once.Do(func() { _, err = storage.PutBytes(ctx, i.Bucket, key, []byte("other checker")) })
 		if err != nil {
 			return storage.ObjectInfo{}, err
 		}
 	}
-	return i.Bucket.Put(ctx, key, body, size, opts)
+	return i.Bucket.Put(ctx, key, body, size, opts...)
 }
 
 // TestCheckConditionalWritesRetries checks the probe reads the object again
@@ -172,11 +176,11 @@ type broken struct {
 }
 
 // Put fails once okPuts calls have succeeded.
-func (b *broken) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (b *broken) Put(ctx context.Context, key string, body io.Reader, size int64, opts ...storage.PutOption) (storage.ObjectInfo, error) {
 	if b.puts++; b.puts > b.okPuts {
 		return storage.ObjectInfo{}, errBroken
 	}
-	return b.Bucket.Put(ctx, key, body, size, opts)
+	return b.Bucket.Put(ctx, key, body, size, opts...)
 }
 
 // Head fails if failHead is set.

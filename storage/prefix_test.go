@@ -29,7 +29,7 @@ func TestWithPrefixKeys(t *testing.T) {
 	b := storage.WithPrefix(under, "tenant/")
 	ctx := t.Context()
 	for _, key := range []string{"a/1", "a/2", "b"} {
-		info, err := storage.PutBytes(ctx, b, key, []byte(key), storage.PutOptions{})
+		info, err := storage.PutBytes(ctx, b, key, []byte(key))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,14 +37,14 @@ func TestWithPrefixKeys(t *testing.T) {
 			t.Errorf("Put returned key %q, want %q", info.Key, key)
 		}
 	}
-	if _, err := storage.PutBytes(ctx, under, "other/x", nil, storage.PutOptions{}); err != nil {
+	if _, err := storage.PutBytes(ctx, under, "other/x", nil); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, err := under.Head(ctx, "tenant/a/1"); err != nil {
 		t.Errorf("object isn't stored under the prefix: %v", err)
 	}
-	page, err := b.List(ctx, storage.ListOptions{Delimiter: "/"})
+	page, err := b.List(ctx, "", storage.Delimiter("/"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestWithPrefixKeys(t *testing.T) {
 	if !slices.Equal(keys, []string{"b"}) || !slices.Equal(page.Prefixes, []string{"a/"}) {
 		t.Errorf("List returned keys %q and prefixes %q, want [b] and [a/]", keys, page.Prefixes)
 	}
-	if info, err := storage.Copy(ctx, b, "c", "b", storage.CopyOptions{}); err != nil || info.Key != "c" {
+	if info, err := storage.Copy(ctx, b, "c", "b"); err != nil || info.Key != "c" {
 		t.Errorf("Copy returned %+v, %v, want key c", info, err)
 	}
 	if _, err := b.Head(ctx, "../other/x"); !errors.Is(err, storage.ErrNotFound) {
@@ -110,8 +110,8 @@ func TestWithPrefixBatchErrors(t *testing.T) {
 type copierOnly struct{ storage.Bucket }
 
 // Copy copies with the fallback, standing in for a native copy.
-func (c copierOnly) Copy(ctx context.Context, dst, src string, opts storage.CopyOptions) (storage.ObjectInfo, error) {
-	return storage.Copy(ctx, c.Bucket, dst, src, opts)
+func (c copierOnly) Copy(ctx context.Context, dst, src string, opts ...storage.CopyOption) (storage.ObjectInfo, error) {
+	return storage.Copy(ctx, c.Bucket, dst, src, opts...)
 }
 
 // batchOnly adds native batch deletes to a bucket.

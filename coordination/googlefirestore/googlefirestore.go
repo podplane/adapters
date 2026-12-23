@@ -109,7 +109,8 @@ func (s *Store) Get(ctx context.Context, key string) (coordination.Record, error
 // lost: if a retried conditional write fails its condition, but the
 // document holds this Put's token, an earlier attempt succeeded, so Put
 // succeeds.
-func (s *Store) Put(ctx context.Context, key string, value []byte, opts coordination.PutOptions) (coordination.RecordInfo, error) {
+func (s *Store) Put(ctx context.Context, key string, value []byte, options ...coordination.PutOption) (coordination.RecordInfo, error) {
+	opts := coordination.NewPutOptions(options...)
 	if err := coordination.ValidatePut(key, value, opts); err != nil {
 		return coordination.RecordInfo{}, fmt.Errorf("put: %w", err)
 	}

@@ -70,7 +70,7 @@ func testRoundTrip(t *testing.T, s coordination.Store, prefix string) {
 		{prefix + widest + "/" + widest, []byte("widest segments")},
 	}
 	for _, r := range records {
-		put := mustPut(t, s, r.key, r.value, coordination.PutOptions{})
+		put := mustPut(t, s, r.key, r.value)
 		if put.Key != r.key || put.Version == "" {
 			t.Errorf("Put(%q) returned %+v, want its key and a version", r.key, put)
 		}
@@ -87,7 +87,7 @@ func testVersions(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
 	seen := map[coordination.Version]bool{}
 	for _, value := range []string{"first", "second", "third"} {
-		put := mustPut(t, s, key, []byte(value), coordination.PutOptions{})
+		put := mustPut(t, s, key, []byte(value))
 		if seen[put.Version] {
 			t.Errorf("writing %q returned version %q, which an earlier write returned", value, put.Version)
 		}
@@ -102,8 +102,8 @@ func testVersions(t *testing.T, s coordination.Store, prefix string) {
 // without writing.
 func testIfNotExist(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
-	first := mustPut(t, s, key, []byte("first"), coordination.PutOptions{IfNotExist: true})
-	if _, err := s.Put(t.Context(), key, []byte("second"), coordination.PutOptions{IfNotExist: true}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	first := mustPut(t, s, key, []byte("first"), coordination.IfNotExist())
+	if _, err := s.Put(t.Context(), key, []byte("second"), coordination.IfNotExist()); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put with IfNotExist of an existing record returned %v, want ErrPreconditionFailed", err)
 	}
 	if got := mustGet(t, s, key); string(got.Value) != "first" || got.Version != first.Version {
@@ -115,17 +115,17 @@ func testIfNotExist(t *testing.T, s coordination.Store, prefix string) {
 // without writing with a stale one or on a missing record.
 func testIfMatch(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
-	first := mustPut(t, s, key, []byte("first"), coordination.PutOptions{})
-	second := mustPut(t, s, key, []byte("second"), coordination.PutOptions{IfMatch: first.Version})
+	first := mustPut(t, s, key, []byte("first"))
+	second := mustPut(t, s, key, []byte("second"), coordination.IfMatch(first.Version))
 	if second.Version == first.Version {
 		t.Errorf("Put with IfMatch kept version %q, want a new version", first.Version)
 	}
-	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.PutOptions{IfMatch: first.Version}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.IfMatch(first.Version)); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put with a stale version returned %v, want ErrPreconditionFailed", err)
 	}
 	// Versions are opaque, so one this store never returned just doesn't
 	// match.
-	if _, err := s.Put(t.Context(), key, []byte("foreign"), coordination.PutOptions{IfMatch: "not-a-version"}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	if _, err := s.Put(t.Context(), key, []byte("foreign"), coordination.IfMatch("not-a-version")); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put with a version the store never returned returned %v, want ErrPreconditionFailed", err)
 	}
 	if got := mustGet(t, s, key); string(got.Value) != "second" || got.Version != second.Version {
@@ -133,7 +133,7 @@ func testIfMatch(t *testing.T, s coordination.Store, prefix string) {
 	}
 
 	missing := prefix + "missing"
-	if _, err := s.Put(t.Context(), missing, []byte("x"), coordination.PutOptions{IfMatch: second.Version}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	if _, err := s.Put(t.Context(), missing, []byte("x"), coordination.IfMatch(second.Version)); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put with IfMatch of a missing record returned %v, want ErrPreconditionFailed", err)
 	}
 	if _, err := s.Get(t.Context(), missing); !errors.Is(err, coordination.ErrNotFound) {
@@ -145,19 +145,19 @@ func testIfMatch(t *testing.T, s coordination.Store, prefix string) {
 // version doesn't match a new record at the same key.
 func testDeleteRecreate(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
-	old := mustPut(t, s, key, []byte("first"), coordination.PutOptions{})
+	old := mustPut(t, s, key, []byte("first"))
 	if err := s.Delete(t.Context(), key); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
 	if _, err := s.Get(t.Context(), key); !errors.Is(err, coordination.ErrNotFound) {
 		t.Errorf("Get after Delete returned %v, want ErrNotFound", err)
 	}
-	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.PutOptions{IfMatch: old.Version}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.IfMatch(old.Version)); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put with the deleted record's version returned %v, want ErrPreconditionFailed", err)
 	}
 	// A new value, because on S3 the same value would get the same ETag.
-	mustPut(t, s, key, []byte("second"), coordination.PutOptions{IfNotExist: true})
-	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.PutOptions{IfMatch: old.Version}); !errors.Is(err, coordination.ErrPreconditionFailed) {
+	mustPut(t, s, key, []byte("second"), coordination.IfNotExist())
+	if _, err := s.Put(t.Context(), key, []byte("stale"), coordination.IfMatch(old.Version)); !errors.Is(err, coordination.ErrPreconditionFailed) {
 		t.Errorf("Put to a recreated record with the deleted one's version returned %v, want ErrPreconditionFailed", err)
 	}
 }
@@ -166,21 +166,21 @@ func testDeleteRecreate(t *testing.T, s coordination.Store, prefix string) {
 // succeeds.
 func testConcurrentIfNotExist(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
-	race(t, s, key, coordination.PutOptions{IfNotExist: true})
+	race(t, s, key, coordination.IfNotExist())
 }
 
 // testConcurrentIfMatch checks exactly one of several racing writes with
 // the same version succeeds.
 func testConcurrentIfMatch(t *testing.T, s coordination.Store, prefix string) {
 	key := prefix + "record"
-	v := mustPut(t, s, key, []byte("start"), coordination.PutOptions{}).Version
-	race(t, s, key, coordination.PutOptions{IfMatch: v})
+	v := mustPut(t, s, key, []byte("start")).Version
+	race(t, s, key, coordination.IfMatch(v))
 }
 
 // race runs concurrent writes to key with opts, each of its own value, and
 // checks exactly one succeeds, the rest return ErrPreconditionFailed, and
 // Get then returns the winner's value and version.
-func race(t *testing.T, s coordination.Store, key string, opts coordination.PutOptions) {
+func race(t *testing.T, s coordination.Store, key string, opts ...coordination.PutOption) {
 	t.Helper()
 	cleanup(t, s, key)
 	const writers = 4
@@ -191,7 +191,7 @@ func race(t *testing.T, s coordination.Store, key string, opts coordination.PutO
 	for i := range writers {
 		done.Go(func() {
 			start.Wait()
-			infos[i], errs[i] = s.Put(t.Context(), key, []byte{byte('a' + i)}, opts)
+			infos[i], errs[i] = s.Put(t.Context(), key, []byte{byte('a' + i)}, opts...)
 		})
 	}
 	start.Done()
@@ -226,7 +226,7 @@ func testInvalid(t *testing.T, s coordination.Store, prefix string) {
 		prefix + strings.Repeat("k", coordination.MaxSegmentLength+1) + "/record",
 		prefix + "\xff",
 	} {
-		if _, err := s.Put(t.Context(), bad, []byte("x"), coordination.PutOptions{}); !errors.Is(err, coordination.ErrInvalidKey) {
+		if _, err := s.Put(t.Context(), bad, []byte("x")); !errors.Is(err, coordination.ErrInvalidKey) {
 			if err == nil {
 				cleanup(t, s, bad)
 			}
@@ -240,13 +240,13 @@ func testInvalid(t *testing.T, s coordination.Store, prefix string) {
 		}
 	}
 
-	if _, err := s.Put(t.Context(), key, make([]byte, coordination.MaxValueLength+1), coordination.PutOptions{}); !errors.Is(err, coordination.ErrInvalidValue) {
+	if _, err := s.Put(t.Context(), key, make([]byte, coordination.MaxValueLength+1)); !errors.Is(err, coordination.ErrInvalidValue) {
 		if err == nil {
 			cleanup(t, s, key)
 		}
 		t.Errorf("Put of a %d-byte value returned %v, want ErrInvalidValue", coordination.MaxValueLength+1, err)
 	}
-	if _, err := s.Put(t.Context(), key, []byte("x"), coordination.PutOptions{IfMatch: "v", IfNotExist: true}); err == nil {
+	if _, err := s.Put(t.Context(), key, []byte("x"), coordination.IfMatch("v"), coordination.IfNotExist()); err == nil {
 		cleanup(t, s, key)
 		t.Error("Put with both IfMatch and IfNotExist succeeded, want an error")
 	}
@@ -290,10 +290,10 @@ func segmentedKey(prefix string, n int) string {
 }
 
 // mustPut writes a record, deleting it when t ends.
-func mustPut(t *testing.T, s coordination.Store, key string, value []byte, opts coordination.PutOptions) coordination.RecordInfo {
+func mustPut(t *testing.T, s coordination.Store, key string, value []byte, opts ...coordination.PutOption) coordination.RecordInfo {
 	t.Helper()
 	cleanup(t, s, key)
-	info, err := s.Put(t.Context(), key, value, opts)
+	info, err := s.Put(t.Context(), key, value, opts...)
 	if err != nil {
 		t.Fatalf("Put(%q): %v", key, err)
 	}

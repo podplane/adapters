@@ -47,11 +47,19 @@ func (s bucketStore) Get(ctx context.Context, key string) (Record, error) {
 
 // Put writes a record. A storage.ErrConflict from the bucket is reported as
 // ErrPreconditionFailed, and still matches storage.ErrConflict.
-func (s bucketStore) Put(ctx context.Context, key string, value []byte, opts PutOptions) (RecordInfo, error) {
+func (s bucketStore) Put(ctx context.Context, key string, value []byte, options ...PutOption) (RecordInfo, error) {
+	opts := NewPutOptions(options...)
 	if err := ValidatePut(key, value, opts); err != nil {
 		return RecordInfo{}, fmt.Errorf("put: %w", err)
 	}
-	info, err := storage.PutBytes(ctx, s.b, key, value, storage.PutOptions{IfMatch: storage.Version(opts.IfMatch), IfNotExist: opts.IfNotExist})
+	var cond []storage.PutOption
+	if opts.IfMatch != "" {
+		cond = append(cond, storage.IfMatch(storage.Version(opts.IfMatch)))
+	}
+	if opts.IfNotExist {
+		cond = append(cond, storage.IfNotExist())
+	}
+	info, err := storage.PutBytes(ctx, s.b, key, value, cond...)
 	if errors.Is(err, storage.ErrPreconditionFailed) || errors.Is(err, storage.ErrConflict) {
 		return RecordInfo{}, fmt.Errorf("%w: %w", ErrPreconditionFailed, err)
 	}
@@ -66,5 +74,5 @@ func (s bucketStore) Delete(ctx context.Context, key string) error {
 	if err := ValidateKey(key); err != nil {
 		return fmt.Errorf("delete: %w", err)
 	}
-	return s.b.Delete(ctx, key, storage.DeleteOptions{})
+	return s.b.Delete(ctx, key)
 }

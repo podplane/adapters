@@ -44,7 +44,8 @@ var (
 )
 
 // Get opens an object for reading.
-func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (io.ReadCloser, storage.ObjectInfo, error) {
+func (b *Bucket) Get(ctx context.Context, key string, options ...storage.GetOption) (io.ReadCloser, storage.ObjectInfo, error) {
+	opts := storage.NewGetOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return nil, storage.ObjectInfo{}, err
 	}
@@ -81,7 +82,8 @@ func (b *Bucket) Head(ctx context.Context, key string) (storage.ObjectInfo, erro
 }
 
 // Put writes an object.
-func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, options ...storage.PutOption) (storage.ObjectInfo, error) {
+	opts := storage.NewPutOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("put %s: IfMatch and IfNotExist can't both be set", key)
 	}
@@ -114,7 +116,8 @@ func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64
 }
 
 // Delete deletes an object.
-func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOptions) error {
+func (b *Bucket) Delete(ctx context.Context, key string, options ...storage.DeleteOption) error {
+	opts := storage.NewDeleteOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -130,7 +133,8 @@ func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOpti
 }
 
 // List returns one page of objects.
-func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.ListPage, error) {
+func (b *Bucket) List(ctx context.Context, prefix string, options ...storage.ListOption) (storage.ListPage, error) {
+	opts := storage.NewListOptions(options...)
 	if err := ctx.Err(); err != nil {
 		return storage.ListPage{}, err
 	}
@@ -140,11 +144,12 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 	for key := range b.objects {
 		keys = append(keys, key)
 	}
-	return listpage.FromKeys(keys, opts, func(key string) storage.ObjectInfo { return b.objects[key].info(key) }), nil
+	return listpage.FromKeys(keys, prefix, opts, func(key string) storage.ObjectInfo { return b.objects[key].info(key) }), nil
 }
 
 // Copy copies src to dst.
-func (b *Bucket) Copy(ctx context.Context, dst, src string, opts storage.CopyOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Copy(ctx context.Context, dst, src string, options ...storage.CopyOption) (storage.ObjectInfo, error) {
+	opts := storage.NewCopyOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("copy %s to %s: IfMatch and IfNotExist can't both be set", src, dst)
 	}

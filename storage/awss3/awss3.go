@@ -142,7 +142,8 @@ func NewFromClient(client *s3.Client, cfg Config) *Bucket {
 }
 
 // Get opens an object for reading.
-func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (io.ReadCloser, storage.ObjectInfo, error) {
+func (b *Bucket) Get(ctx context.Context, key string, options ...storage.GetOption) (io.ReadCloser, storage.ObjectInfo, error) {
+	opts := storage.NewGetOptions(options...)
 	if opts.Offset < 0 || opts.Length < 0 {
 		return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: negative offset or length: %w", key, storage.ErrInvalidRange)
 	}
@@ -195,7 +196,8 @@ func (b *Bucket) Head(ctx context.Context, key string) (storage.ObjectInfo, erro
 // PutObject request, as do those of unknown size under 16 MiB. Others take
 // a multipart upload. Its ObjectInfo has no LastModified, which S3 doesn't
 // return.
-func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, options ...storage.PutOption) (storage.ObjectInfo, error) {
+	opts := storage.NewPutOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("put %s: IfMatch and IfNotExist can't both be set", key)
 	}
@@ -388,7 +390,8 @@ func partSizeFor(size int64) int64 {
 }
 
 // Delete deletes an object.
-func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOptions) error {
+func (b *Bucket) Delete(ctx context.Context, key string, options ...storage.DeleteOption) error {
+	opts := storage.NewDeleteOptions(options...)
 	input := &s3.DeleteObjectInput{Bucket: &b.bucket, Key: &key, IfMatch: optional(string(opts.IfMatch))}
 	var optFns []func(*s3.Options)
 	if opts.IfMatch != "" {
@@ -401,10 +404,11 @@ func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOpti
 }
 
 // List returns one page of objects.
-func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.ListPage, error) {
+func (b *Bucket) List(ctx context.Context, prefix string, options ...storage.ListOption) (storage.ListPage, error) {
+	opts := storage.NewListOptions(options...)
 	input := &s3.ListObjectsV2Input{
 		Bucket:            &b.bucket,
-		Prefix:            optional(opts.Prefix),
+		Prefix:            optional(prefix),
 		Delimiter:         optional(opts.Delimiter),
 		ContinuationToken: optional(opts.PageToken),
 	}
@@ -413,7 +417,7 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 	}
 	out, err := b.client.ListObjectsV2(ctx, input)
 	if err != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w", opts.Prefix, mapError(err))
+		return storage.ListPage{}, fmt.Errorf("list %s: %w", prefix, mapError(err))
 	}
 	page := storage.ListPage{Objects: make([]storage.ObjectInfo, 0, len(out.Contents))}
 	for _, obj := range out.Contents {
@@ -435,7 +439,8 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 
 // Copy copies src to dst within the bucket with one CopyObject request, so
 // src is limited to S3's 5 GiB.
-func (b *Bucket) Copy(ctx context.Context, dst, src string, opts storage.CopyOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Copy(ctx context.Context, dst, src string, options ...storage.CopyOption) (storage.ObjectInfo, error) {
+	opts := storage.NewCopyOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("copy %s to %s: IfMatch and IfNotExist can't both be set", src, dst)
 	}

@@ -109,7 +109,8 @@ func (s *Store) Get(ctx context.Context, key string) (coordination.Record, error
 // The SDK retries it as usual: if a retried conditional write fails its
 // condition, but the stored item has this Put's version, an earlier attempt
 // succeeded and lost its response, so Put succeeds.
-func (s *Store) Put(ctx context.Context, key string, value []byte, opts coordination.PutOptions) (coordination.RecordInfo, error) {
+func (s *Store) Put(ctx context.Context, key string, value []byte, options ...coordination.PutOption) (coordination.RecordInfo, error) {
+	opts := coordination.NewPutOptions(options...)
 	if err := coordination.ValidatePut(key, value, opts); err != nil {
 		return coordination.RecordInfo{}, fmt.Errorf("put: %w", err)
 	}

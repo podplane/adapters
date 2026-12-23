@@ -69,11 +69,11 @@ func TestGoogle(t *testing.T) {
 func testRewriteChangesVersion(t *testing.T, s coordination.Store) {
 	key := "rewrite/" + rand.Text()
 	t.Cleanup(func() { _ = s.Delete(context.Background(), key) })
-	first, err := s.Put(t.Context(), key, []byte("same"), coordination.PutOptions{})
+	first, err := s.Put(t.Context(), key, []byte("same"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.Put(t.Context(), key, []byte("same"), coordination.PutOptions{IfMatch: first.Version})
+	second, err := s.Put(t.Context(), key, []byte("same"), coordination.IfMatch(first.Version))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +106,10 @@ func testLostAcknowledgement(t *testing.T, addr string) {
 	key := "lost-ack/" + rand.Text()
 	t.Cleanup(func() { _ = s.Delete(context.Background(), key) })
 
-	check := func(name string, opts coordination.PutOptions) coordination.Version {
+	check := func(name string, opts ...coordination.PutOption) coordination.Version {
 		t.Helper()
 		drop.Store(true)
-		put, err := s.Put(t.Context(), key, []byte(name), opts)
+		put, err := s.Put(t.Context(), key, []byte(name), opts...)
 		if drop.Load() {
 			t.Fatalf("%s: the response wasn't dropped", name)
 		}
@@ -122,8 +122,8 @@ func testLostAcknowledgement(t *testing.T, addr string) {
 		}
 		return put.Version
 	}
-	v := check("create", coordination.PutOptions{IfNotExist: true})
-	check("update", coordination.PutOptions{IfMatch: v})
+	v := check("create", coordination.IfNotExist())
+	check("update", coordination.IfMatch(v))
 }
 
 // dropCommit returns an interceptor that, once drop is set, discards the

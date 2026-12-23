@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	// defaultLimit is how many results List returns when ListOptions.Limit
-	// is zero, matching S3.
+	// defaultLimit is how many results List returns without a Limit,
+	// matching S3.
 	defaultLimit = 1000
 	// maxSingleRequestSize is the largest object Put sends in one request.
 	// Larger objects, and those of unknown size, take a resumable upload in
@@ -90,7 +90,8 @@ func (b *Bucket) Close() error {
 }
 
 // Get opens an object for reading.
-func (b *Bucket) Get(ctx context.Context, key string, opts storage.GetOptions) (io.ReadCloser, storage.ObjectInfo, error) {
+func (b *Bucket) Get(ctx context.Context, key string, options ...storage.GetOption) (io.ReadCloser, storage.ObjectInfo, error) {
+	opts := storage.NewGetOptions(options...)
 	if opts.Offset < 0 || opts.Length < 0 {
 		return nil, storage.ObjectInfo{}, fmt.Errorf("get %s: negative offset or length: %w", key, storage.ErrInvalidRange)
 	}
@@ -138,7 +139,8 @@ func (b *Bucket) Head(ctx context.Context, key string) (storage.ObjectInfo, erro
 // Put writes an object. Objects of known size up to 16 MiB take one
 // request; others take a resumable upload. Either way, its conditions apply
 // to the whole write.
-func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, opts storage.PutOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64, options ...storage.PutOption) (storage.ObjectInfo, error) {
+	opts := storage.NewPutOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("put %s: IfMatch and IfNotExist can't both be set", key)
 	}
@@ -184,7 +186,8 @@ func (b *Bucket) Put(ctx context.Context, key string, body io.Reader, size int64
 }
 
 // Delete deletes an object.
-func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOptions) error {
+func (b *Bucket) Delete(ctx context.Context, key string, options ...storage.DeleteOption) error {
+	opts := storage.NewDeleteOptions(options...)
 	obj, err := b.conditional(key, opts.IfMatch, false)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", key, err)
@@ -202,8 +205,9 @@ func (b *Bucket) Delete(ctx context.Context, key string, opts storage.DeleteOpti
 }
 
 // List returns one page of objects.
-func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.ListPage, error) {
-	query := &gcs.Query{Prefix: opts.Prefix, Delimiter: opts.Delimiter}
+func (b *Bucket) List(ctx context.Context, prefix string, options ...storage.ListOption) (storage.ListPage, error) {
+	opts := storage.NewListOptions(options...)
+	query := &gcs.Query{Prefix: prefix, Delimiter: opts.Delimiter}
 	// Prefixes come back whatever the selection.
 	if err := query.SetAttrSelection([]string{"Name", "Size", "Generation", "Updated"}); err != nil {
 		return storage.ListPage{}, err
@@ -215,7 +219,7 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 	var attrs []*gcs.ObjectAttrs
 	next, err := iterator.NewPager(b.bucket.Objects(ctx, query), limit, opts.PageToken).NextPage(&attrs)
 	if err != nil {
-		return storage.ListPage{}, fmt.Errorf("list %s: %w", opts.Prefix, mapError(err))
+		return storage.ListPage{}, fmt.Errorf("list %s: %w", prefix, mapError(err))
 	}
 	page := storage.ListPage{NextPageToken: next}
 	for _, a := range attrs {
@@ -237,7 +241,8 @@ func (b *Bucket) List(ctx context.Context, opts storage.ListOptions) (storage.Li
 // a large object in several requests, but applies the conditions once.
 // With a storage class configured, it reads src's attributes first, to
 // copy them along with the new class.
-func (b *Bucket) Copy(ctx context.Context, dst, src string, opts storage.CopyOptions) (storage.ObjectInfo, error) {
+func (b *Bucket) Copy(ctx context.Context, dst, src string, options ...storage.CopyOption) (storage.ObjectInfo, error) {
+	opts := storage.NewCopyOptions(options...)
 	if opts.IfMatch != "" && opts.IfNotExist {
 		return storage.ObjectInfo{}, fmt.Errorf("copy %s to %s: IfMatch and IfNotExist can't both be set", src, dst)
 	}

@@ -43,14 +43,14 @@ func TestSharedDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := storage.PutBytes(t.Context(), a, "lease", []byte("a"), storage.PutOptions{IfNotExist: true})
+	info, err := storage.PutBytes(t.Context(), a, "lease", []byte("a"), storage.IfNotExist())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := storage.PutBytes(t.Context(), b, "lease", []byte("b"), storage.PutOptions{IfNotExist: true}); !errors.Is(err, storage.ErrPreconditionFailed) {
+	if _, err := storage.PutBytes(t.Context(), b, "lease", []byte("b"), storage.IfNotExist()); !errors.Is(err, storage.ErrPreconditionFailed) {
 		t.Errorf("creating an object the other Bucket created returned %v, want ErrPreconditionFailed", err)
 	}
-	if _, err := storage.PutBytes(t.Context(), b, "lease", []byte("b"), storage.PutOptions{IfMatch: info.Version}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, "lease", []byte("b"), storage.IfMatch(info.Version)); err != nil {
 		t.Errorf("writing with the other Bucket's version: %v", err)
 	}
 	if data, _, err := storage.ReadAll(t.Context(), a, "lease"); err != nil || string(data) != "b" {
@@ -64,7 +64,7 @@ func TestKeysThatCollideAsPaths(t *testing.T) {
 	b := newBucket(t)
 	keys := []string{"a", "a/b", "a/", "a//b", ".", "..", "./x", "../x", "a~/b", "%", "%41", "dir~", "-~."}
 	for _, key := range keys {
-		if _, err := storage.PutBytes(t.Context(), b, key, []byte(key), storage.PutOptions{IfNotExist: true}); err != nil {
+		if _, err := storage.PutBytes(t.Context(), b, key, []byte(key), storage.IfNotExist()); err != nil {
 			t.Fatalf("Put(%q): %v", key, err)
 		}
 	}
@@ -74,7 +74,7 @@ func TestKeysThatCollideAsPaths(t *testing.T) {
 		}
 	}
 	var got []string
-	for obj, err := range storage.Objects(t.Context(), b, storage.ListOptions{}) {
+	for obj, err := range storage.Objects(t.Context(), b, "") {
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -119,7 +119,7 @@ func TestKeyPathRoundTrip(t *testing.T) {
 func TestInvalidKeys(t *testing.T) {
 	b := newBucket(t)
 	for _, key := range []string{"", strings.Repeat("é", 100)} {
-		if _, err := storage.PutBytes(t.Context(), b, key, []byte("x"), storage.PutOptions{}); !errors.Is(err, errInvalidKey) {
+		if _, err := storage.PutBytes(t.Context(), b, key, []byte("x")); !errors.Is(err, errInvalidKey) {
 			t.Errorf("Put(%q) returned %v, want an invalid key error", key, err)
 		}
 	}
@@ -129,10 +129,10 @@ func TestInvalidKeys(t *testing.T) {
 // object removes the directory, so deleted keys leave nothing behind.
 func TestDeleteRemovesEmptyDirectories(t *testing.T) {
 	b := newBucket(t)
-	if _, err := storage.PutBytes(t.Context(), b, "a/b/c", []byte("x"), storage.PutOptions{}); err != nil {
+	if _, err := storage.PutBytes(t.Context(), b, "a/b/c", []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Delete(t.Context(), "a/b/c", storage.DeleteOptions{}); err != nil {
+	if err := b.Delete(t.Context(), "a/b/c"); err != nil {
 		t.Fatal(err)
 	}
 	entries, err := os.ReadDir(b.objects)
@@ -151,7 +151,7 @@ func TestMissingBucket(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(b.objects)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.List(t.Context(), storage.ListOptions{}); !errors.Is(err, storage.ErrBucketNotFound) {
+	if _, err := b.List(t.Context(), ""); !errors.Is(err, storage.ErrBucketNotFound) {
 		t.Errorf("List of a removed bucket returned %v, want ErrBucketNotFound", err)
 	}
 }

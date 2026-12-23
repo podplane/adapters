@@ -18,7 +18,7 @@ r, err := s.Get(ctx, "leader.json")
 if err != nil {
 	return err
 }
-_, err = s.Put(ctx, "leader.json", renew(r.Value), coordination.PutOptions{IfMatch: r.Version})
+_, err = s.Put(ctx, "leader.json", renew(r.Value), coordination.IfMatch(r.Version))
 if errors.Is(err, coordination.ErrPreconditionFailed) {
 	// Someone else wrote it first: read it again.
 }
@@ -49,7 +49,7 @@ the records can't clash with them:
 
 ```go
 s := coordination.FromBucket(storage.WithPrefix(b, "election/"))
-_, err := s.Put(ctx, "leader.json", value, coordination.PutOptions{IfNotExist: true})
+_, err := s.Put(ctx, "leader.json", value, coordination.IfNotExist())
 ```
 
 That writes the object `election/leader.json`, next to the bucket's other

@@ -58,11 +58,11 @@ type failing struct{ storage.Bucket }
 var errInjected = errors.New("injected")
 
 // Delete fails for keys that start with "fail".
-func (f failing) Delete(ctx context.Context, key string, opts storage.DeleteOptions) error {
+func (f failing) Delete(ctx context.Context, key string, opts ...storage.DeleteOption) error {
 	if strings.HasPrefix(key, "fail") {
 		return errInjected
 	}
-	return f.Bucket.Delete(ctx, key, opts)
+	return f.Bucket.Delete(ctx, key, opts...)
 }
 
 // TestDeleteBatchReportsFailedKeys checks the fallback reports each key it
@@ -70,7 +70,7 @@ func (f failing) Delete(ctx context.Context, key string, opts storage.DeleteOpti
 func TestDeleteBatchReportsFailedKeys(t *testing.T) {
 	b := failing{basic{&memory.Bucket{}}}
 	for _, key := range []string{"ok", "fail-1", "fail-2"} {
-		if _, err := storage.PutBytes(t.Context(), b, key, []byte(key), storage.PutOptions{}); err != nil {
+		if _, err := storage.PutBytes(t.Context(), b, key, []byte(key)); err != nil {
 			t.Fatal(err)
 		}
 	}
