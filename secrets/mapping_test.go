@@ -63,7 +63,7 @@ func TestSeparatorMapping(t *testing.T) {
 func TestWithNameMapping(t *testing.T) {
 	native := &memory.Store{}
 	s := secrets.WithNameMapping(native, secrets.NameMapping{Lead: "/", Separator: "/"})
-	info, err := s.Create(t.Context(), "a/b", []byte("v"), secrets.WriteOptions{})
+	info, err := s.Create(t.Context(), "a/b", []byte("v"))
 	if err != nil || info.Name != "a/b" {
 		t.Fatalf("Create returned %+v, %v, want name a/b", info, err)
 	}
@@ -84,7 +84,7 @@ func TestWithNameMapping(t *testing.T) {
 func TestWithNameMappingList(t *testing.T) {
 	native := &memory.Store{}
 	for _, name := range []string{"a--b", "a-c", "a0", "A-d"} {
-		if _, err := native.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); err != nil {
+		if _, err := native.Create(t.Context(), name, []byte("v")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +116,7 @@ func TestWithNameMappingArchiver(t *testing.T) {
 	if !secrets.Supports(s, secrets.FeatureArchive) {
 		t.Fatal("wrapping an Archiver doesn't support archiving")
 	}
-	if _, err := s.Create(t.Context(), "a/b", []byte("v"), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Create(t.Context(), "a/b", []byte("v")); err != nil {
 		t.Fatal(err)
 	}
 	if err := secrets.Archive(t.Context(), s, "a/b"); err != nil {

@@ -67,20 +67,24 @@ func NewFromClient(client *azsecrets.Client) *Store {
 	return &Store{client: client}
 }
 
-// Get returns a secret's current version.
-func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
+// Get returns a secret's current version. Read with secrets.Binary, it
+// decodes a binary value's base64.
+func (s *Store) Get(ctx context.Context, name string, options ...secrets.ReadOption) (secrets.Secret, error) {
+	opts := secrets.NewReadOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	secret, err := s.get(ctx, name, "")
+	secret, err := s.get(ctx, name, "", opts)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, err)
 	}
 	return secret, nil
 }
 
-// GetVersion returns one version of a secret.
-func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
+// GetVersion returns one version of a secret. Read with secrets.Binary, it
+// decodes a binary value's base64.
+func (s *Store) GetVersion(ctx context.Context, name, version string, options ...secrets.ReadOption) (secrets.Secret, error) {
+	opts := secrets.NewReadOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
@@ -89,7 +93,7 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 		// treat a version with a "/" as a longer path.
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	secret, err := s.get(ctx, name, version)
+	secret, err := s.get(ctx, name, version, opts)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, err)
 	}
@@ -97,8 +101,8 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 }
 
 // get reads a secret at version, or its current version if version is
-// empty.
-func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, error) {
+// empty, decoding its base64 if opts.Binary is set.
+func (s *Store) get(ctx context.Context, name, version string, opts secrets.ReadOptions) (secrets.Secret, error) {
 	resp, err := s.client.GetSecret(ctx, name, version, nil)
 	if err != nil {
 		return secrets.Secret{}, s.mapError(ctx, name, err)
@@ -107,6 +111,11 @@ func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, 
 	if resp.Value != nil {
 		value = []byte(*resp.Value)
 	}
+	if opts.Binary {
+		if value, err = base64.StdEncoding.DecodeString(string(value)); err != nil {
+			return secrets.Secret{}, fmt.Errorf("value isn't base64: %w", secrets.ErrInvalidValue)
+		}
+	}
 	_, version = parseID(resp.ID)
 	return secrets.Secret{Name: name, Value: value, Version: version}, nil
 }
@@ -114,7 +123,8 @@ func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, 
 // Create creates a secret. Key Vault writes a secret whether or not it
 // exists, so Create checks it doesn't first. Concurrent creates can all
 // succeed, and the last one's value is current.
-func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Create(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
@@ -141,7 +151,8 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 // Update writes an existing secret's new version. Key Vault would create a
 // missing secret, so Update checks it exists first. A secret destroyed
 // between the two requests is created again.
-func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}

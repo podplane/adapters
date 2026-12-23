@@ -88,8 +88,9 @@ func NewFromClient(client *secretsmanager.Client) *Store {
 	return &Store{client: client, recoveryWindow: defaultRecoveryWindow}
 }
 
-// Get returns a secret's current version.
-func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
+// Get returns a secret's current version. Values are returned as stored,
+// so read options have no effect.
+func (s *Store) Get(ctx context.Context, name string, _ ...secrets.ReadOption) (secrets.Secret, error) {
 	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
@@ -100,8 +101,9 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 	return secret(name, out), nil
 }
 
-// GetVersion returns one version of a secret.
-func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
+// GetVersion returns one version of a secret. Values are returned as
+// stored, so read options have no effect.
+func (s *Store) GetVersion(ctx context.Context, name, version string, _ ...secrets.ReadOption) (secrets.Secret, error) {
 	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
@@ -117,7 +119,8 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 }
 
 // Create creates a secret.
-func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Create(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
@@ -137,7 +140,8 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 }
 
 // Update writes an existing secret's new version.
-func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}

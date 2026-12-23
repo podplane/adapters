@@ -33,7 +33,7 @@ func TestFloci(t *testing.T) {
 // restorable.
 func testRestoreUntil(t *testing.T, s *awssecretsmanager.Store) {
 	const name = "/restore-until/secret"
-	if _, err := s.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Create(t.Context(), name, []byte("v")); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Destroy(context.Background(), name) })

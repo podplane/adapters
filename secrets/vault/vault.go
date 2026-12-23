@@ -60,24 +60,26 @@ func New(cfg Config) (*Store, error) {
 }
 
 // Get returns a secret's current version.
-func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	return s.kv.Get(ctx, name)
+// Read with secrets.Binary, it decodes a binary value's base64.
+func (s *Store) Get(ctx context.Context, name string, opts ...secrets.ReadOption) (secrets.Secret, error) {
+	return s.kv.Get(ctx, name, opts...)
 }
 
 // GetVersion returns one version of a secret. Versions are numbered from 1.
-func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	return s.kv.GetVersion(ctx, name, version)
+// Read with secrets.Binary, it decodes a binary value's base64.
+func (s *Store) GetVersion(ctx context.Context, name, version string, opts ...secrets.ReadOption) (secrets.Secret, error) {
+	return s.kv.GetVersion(ctx, name, version, opts...)
 }
 
 // Create creates a secret. Binary values are stored as base64.
-func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	return s.kv.Create(ctx, name, value, opts)
+func (s *Store) Create(ctx context.Context, name string, value []byte, opts ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	return s.kv.Create(ctx, name, value, opts...)
 }
 
 // Update writes an existing secret's new version. Binary values are stored
 // as base64.
-func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	return s.kv.Update(ctx, name, value, opts)
+func (s *Store) Update(ctx context.Context, name string, value []byte, opts ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	return s.kv.Update(ctx, name, value, opts...)
 }
 
 // Archive soft-deletes a secret's current version.

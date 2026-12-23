@@ -57,7 +57,7 @@ func TestRequests(t *testing.T) {
 		t.Errorf("GetVersion sent token %q and namespace %q, want s3cret and team", got.Header.Get("X-Vault-Token"), got.Header.Get("X-Vault-Namespace"))
 	}
 
-	if _, err := s.Create(t.Context(), "app/key", []byte("v"), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Create(t.Context(), "app/key", []byte("v")); err != nil {
 		t.Fatal(err)
 	}
 	var sent struct {
@@ -99,10 +99,10 @@ func TestErrors(t *testing.T) {
 	if _, err := s.GetVersion(t.Context(), "x", "latest"); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("GetVersion with a non-numeric version returned %v, want ErrNotFound", err)
 	}
-	if _, err := s.Create(t.Context(), "x", []byte("v"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrAlreadyExists) {
+	if _, err := s.Create(t.Context(), "x", []byte("v")); !errors.Is(err, secrets.ErrAlreadyExists) {
 		t.Errorf("Create with a failed check-and-set returned %v, want ErrAlreadyExists", err)
 	}
-	if _, err := s.Create(t.Context(), "x", []byte{0xff}, secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidValue) {
+	if _, err := s.Create(t.Context(), "x", []byte{0xff}); !errors.Is(err, secrets.ErrInvalidValue) {
 		t.Errorf("Create of invalid UTF-8 returned %v, want ErrInvalidValue", err)
 	}
 	if _, err := s.Get(t.Context(), "denied"); err == nil || errors.Is(err, secrets.ErrNotFound) || !strings.Contains(err.Error(), "Forbidden: permission denied") {

@@ -41,7 +41,7 @@ func TestFloci(t *testing.T) {
 	s := googlesecretmanager.NewFromClient(client, googlesecretmanager.Config{Project: e2e.GoogleProject})
 	secretstest.Run(t, s, googlesecretmanager.PortableNames, secretstest.Options{DestroyArchivedOnly: true})
 	t.Run("MalformedVersion", func(t *testing.T) {
-		created, err := s.Create(t.Context(), "malformed-version", []byte("x"), secrets.WriteOptions{})
+		created, err := s.Create(t.Context(), "malformed-version", []byte("x"))
 		if err != nil {
 			t.Fatal(err)
 		}

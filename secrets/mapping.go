@@ -89,12 +89,12 @@ type mappedStore struct {
 }
 
 // Get returns a secret's current version.
-func (s *mappedStore) Get(ctx context.Context, name string) (Secret, error) {
+func (s *mappedStore) Get(ctx context.Context, name string, opts ...ReadOption) (Secret, error) {
 	id, err := s.names.ProviderName(name)
 	if err != nil {
 		return Secret{}, fmt.Errorf("get: %w", err)
 	}
-	secret, err := s.store.Get(ctx, id)
+	secret, err := s.store.Get(ctx, id, opts...)
 	if err != nil {
 		return Secret{}, err
 	}
@@ -103,12 +103,12 @@ func (s *mappedStore) Get(ctx context.Context, name string) (Secret, error) {
 }
 
 // GetVersion returns one version of a secret.
-func (s *mappedStore) GetVersion(ctx context.Context, name, version string) (Secret, error) {
+func (s *mappedStore) GetVersion(ctx context.Context, name, version string, opts ...ReadOption) (Secret, error) {
 	id, err := s.names.ProviderName(name)
 	if err != nil {
 		return Secret{}, fmt.Errorf("get: %w", err)
 	}
-	secret, err := s.store.GetVersion(ctx, id, version)
+	secret, err := s.store.GetVersion(ctx, id, version, opts...)
 	if err != nil {
 		return Secret{}, err
 	}
@@ -117,12 +117,12 @@ func (s *mappedStore) GetVersion(ctx context.Context, name, version string) (Sec
 }
 
 // Create creates a secret.
-func (s *mappedStore) Create(ctx context.Context, name string, value []byte, opts WriteOptions) (SecretInfo, error) {
+func (s *mappedStore) Create(ctx context.Context, name string, value []byte, opts ...WriteOption) (SecretInfo, error) {
 	id, err := s.names.ProviderName(name)
 	if err != nil {
 		return SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
-	info, err := s.store.Create(ctx, id, value, opts)
+	info, err := s.store.Create(ctx, id, value, opts...)
 	if err != nil {
 		return SecretInfo{}, err
 	}
@@ -131,12 +131,12 @@ func (s *mappedStore) Create(ctx context.Context, name string, value []byte, opt
 }
 
 // Update writes an existing secret's new version.
-func (s *mappedStore) Update(ctx context.Context, name string, value []byte, opts WriteOptions) (SecretInfo, error) {
+func (s *mappedStore) Update(ctx context.Context, name string, value []byte, opts ...WriteOption) (SecretInfo, error) {
 	id, err := s.names.ProviderName(name)
 	if err != nil {
 		return SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
-	info, err := s.store.Update(ctx, id, value, opts)
+	info, err := s.store.Update(ctx, id, value, opts...)
 	if err != nil {
 		return SecretInfo{}, err
 	}

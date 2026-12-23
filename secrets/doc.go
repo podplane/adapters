@@ -14,7 +14,8 @@
 // ErrArchiveUnsupported and ErrRestoreUnsupported for the others.
 //
 // Values are UTF-8 text unless written in binary mode. Providers that only
-// hold text store binary values as padded standard base64.
+// hold text store binary values as padded standard base64. Read them in
+// binary mode to get the original bytes back from every provider.
 //
 // Each adapter takes its provider's own names, such as /prod/db-password
 // for AWS Secrets Manager or prod_db-password for Google Secret Manager,
@@ -28,7 +29,7 @@
 // is the operator's key path, prefix/namespace/binding/key, without the
 // leading slash its AWS paths have, and each adapter's PortableNames maps
 // it the same way the Podplane operator does. Invalid names are rejected,
-// never converted.
+// never converted. docs/secrets.md explains each rule.
 //
 // Failures that callers handle are reported as errors that match the
 // package's Err values with errors.Is, whichever provider returned them.

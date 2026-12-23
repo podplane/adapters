@@ -33,10 +33,11 @@ func TestFloci(t *testing.T) {
 	}
 	secretstest.Run(t, s, awsparameterstore.PortableNames, secretstest.Options{Base64Binary: true})
 	t.Run("EmptyValue", func(t *testing.T) {
-		for _, opts := range []secrets.WriteOptions{{}, {Binary: true}} {
-			if _, err := s.Create(t.Context(), "empty", nil, opts); !errors.Is(err, secrets.ErrInvalidValue) {
-				t.Errorf("creating an empty value with %+v returned %v, want ErrInvalidValue", opts, err)
-			}
+		if _, err := s.Create(t.Context(), "empty", nil); !errors.Is(err, secrets.ErrInvalidValue) {
+			t.Errorf("creating an empty text value returned %v, want ErrInvalidValue", err)
+		}
+		if _, err := s.Create(t.Context(), "empty", nil, secrets.Binary()); !errors.Is(err, secrets.ErrInvalidValue) {
+			t.Errorf("creating an empty binary value returned %v, want ErrInvalidValue", err)
 		}
 	})
 	t.Run("MalformedVersion", func(t *testing.T) {

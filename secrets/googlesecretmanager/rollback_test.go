@@ -21,7 +21,6 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 	"google.golang.org/protobuf/types/known/emptypb"
 
-	"github.com/podplane/adapters/secrets"
 	"github.com/podplane/adapters/secrets/googlesecretmanager"
 )
 
@@ -144,7 +143,7 @@ func TestCreateRollback(t *testing.T) {
 			}
 			s := newFakeStore(t, f, googlesecretmanager.Config{Project: "project"})
 
-			_, err := s.Create(ctx, "secret", []byte("value"), secrets.WriteOptions{})
+			_, err := s.Create(ctx, "secret", []byte("value"))
 			if err == nil {
 				t.Error("Create succeeded, want the failure adding the version")
 			}
@@ -165,7 +164,7 @@ func TestCreateRollback(t *testing.T) {
 func TestCreateRollbackFailure(t *testing.T) {
 	f := &faultyServer{deleteErr: status.Error(codes.PermissionDenied, "can't delete")}
 	s := newFakeStore(t, f, googlesecretmanager.Config{Project: "project"})
-	_, err := s.Create(t.Context(), "secret", []byte("value"), secrets.WriteOptions{})
+	_, err := s.Create(t.Context(), "secret", []byte("value"))
 	if err == nil || !strings.Contains(err.Error(), "injected failure") || !strings.Contains(err.Error(), "couldn't delete the empty secret") {
 		t.Errorf("Create returned %v, want both the add's failure and the delete's", err)
 	}
@@ -176,7 +175,7 @@ func TestCreateRollbackFailure(t *testing.T) {
 func TestRegional(t *testing.T) {
 	f := &faultyServer{}
 	s := newFakeStore(t, f, googlesecretmanager.Config{Project: "project", Location: "us-central1"})
-	_, _ = s.Create(t.Context(), "app_key", []byte("value"), secrets.WriteOptions{})
+	_, _ = s.Create(t.Context(), "app_key", []byte("value"))
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.created == nil {

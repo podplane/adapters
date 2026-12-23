@@ -123,28 +123,30 @@ func (m *metadata) archived(version string) bool {
 }
 
 // Get returns a secret's current version.
-func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
+func (s *Store) Get(ctx context.Context, name string, options ...secrets.ReadOption) (secrets.Secret, error) {
+	opts := secrets.NewReadOptions(options...)
 	if err := validPath(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	return s.read(ctx, name, "")
+	return s.read(ctx, name, "", opts)
 }
 
 // GetVersion returns one version of a secret.
-func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
+func (s *Store) GetVersion(ctx context.Context, name, version string, options ...secrets.ReadOption) (secrets.Secret, error) {
+	opts := secrets.NewReadOptions(options...)
 	if err := validPath(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 1 {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	return s.read(ctx, name, version)
+	return s.read(ctx, name, version, opts)
 }
 
-// read fetches a secret's version, or its current one if version is empty.
-// KV reports an archived version as missing, so read checks the metadata
-// to tell them apart.
-func (s *Store) read(ctx context.Context, name, version string) (secrets.Secret, error) {
+// read fetches a secret's version, or its current one if version is empty,
+// decoding its base64 if opts.Binary is set. KV reports an archived version
+// as missing, so read checks the metadata to tell them apart.
+func (s *Store) read(ctx context.Context, name, version string, opts secrets.ReadOptions) (secrets.Secret, error) {
 	query := url.Values{}
 	if version != "" {
 		query.Set("version", version)
@@ -163,11 +165,18 @@ func (s *Store) read(ctx context.Context, name, version string) (secrets.Secret,
 	if !ok {
 		return secrets.Secret{}, fmt.Errorf("get %s: secret has no %q field", name, field)
 	}
-	return secrets.Secret{Name: name, Value: []byte(value), Version: strconv.Itoa(resp.Data.Metadata.Version)}, nil
+	raw := []byte(value)
+	if opts.Binary {
+		if raw, err = base64.StdEncoding.DecodeString(value); err != nil {
+			return secrets.Secret{}, fmt.Errorf("get %s: value isn't base64: %w", name, secrets.ErrInvalidValue)
+		}
+	}
+	return secrets.Secret{Name: name, Value: raw, Version: strconv.Itoa(resp.Data.Metadata.Version)}, nil
 }
 
 // Create creates a secret. Binary values are stored as base64.
-func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Create(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validPath(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
@@ -187,7 +196,8 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 
 // Update writes an existing secret's new version. Binary values are stored
 // as base64.
-func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validPath(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}

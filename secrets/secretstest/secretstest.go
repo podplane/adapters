@@ -22,7 +22,8 @@ import (
 // Whether it can archive comes from secrets.Supports.
 type Options struct {
 	// Base64Binary means the store only holds text, so it stores binary
-	// values as padded standard base64, and Get returns that text.
+	// values as padded standard base64, and Get returns the base64 text
+	// undecoded.
 	Base64Binary bool
 	// DestroyArchivedOnly means Destroy returns secrets.ErrActive for a
 	// secret that isn't archived.
@@ -98,7 +99,7 @@ func testNativeNames(t *testing.T, native secrets.Store, mapping secrets.NameMap
 		t.Fatalf("ProviderName(%q): %v", prefix+"foreign", err)
 	}
 	foreign = strings.ToUpper(foreign)
-	if _, err := native.Create(t.Context(), foreign, []byte("foreign"), secrets.WriteOptions{}); err != nil {
+	if _, err := native.Create(t.Context(), foreign, []byte("foreign")); err != nil {
 		t.Fatalf("Create(%q) on the provider: %v", foreign, err)
 	}
 	cleanup(t, native, foreign, opts)
@@ -126,7 +127,7 @@ func testCreateGet(t *testing.T, s secrets.Store, prefix string, opts Options) {
 func testVersions(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	name := prefix + "secret"
 	first := mustCreate(t, s, name, "first", opts).Version
-	updated, err := s.Update(t.Context(), name, []byte("second"), secrets.WriteOptions{})
+	updated, err := s.Update(t.Context(), name, []byte("second"))
 	if err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -165,7 +166,7 @@ func testNotFound(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	if _, err := s.GetVersion(t.Context(), name, version); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("GetVersion returned %v, want ErrNotFound", err)
 	}
-	if _, err := s.Update(t.Context(), name, []byte("x"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrNotFound) {
+	if _, err := s.Update(t.Context(), name, []byte("x")); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("Update returned %v, want ErrNotFound", err)
 	}
 	if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
@@ -189,7 +190,7 @@ func testNotFound(t *testing.T, s secrets.Store, prefix string, opts Options) {
 func testCreateExisting(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	name := prefix + "secret"
 	created := mustCreate(t, s, name, "first", opts)
-	if _, err := s.Create(t.Context(), name, []byte("second"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrAlreadyExists) {
+	if _, err := s.Create(t.Context(), name, []byte("second")); !errors.Is(err, secrets.ErrAlreadyExists) {
 		t.Errorf("creating %s again returned %v, want ErrAlreadyExists", name, err)
 	}
 	if got := mustGet(t, s, name); string(got.Value) != "first" || got.Version != created.Version {
@@ -207,7 +208,7 @@ func testConcurrentCreate(t *testing.T, s secrets.Store, prefix string, opts Opt
 	for i := range writers {
 		done.Go(func() {
 			start.Wait()
-			_, errs[i] = s.Create(t.Context(), name, []byte{byte('a' + i)}, secrets.WriteOptions{})
+			_, errs[i] = s.Create(t.Context(), name, []byte{byte('a' + i)})
 		})
 	}
 	start.Done()
@@ -235,7 +236,7 @@ func testConcurrentCreate(t *testing.T, s secrets.Store, prefix string, opts Opt
 func testDestroy(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	name := prefix + "secret"
 	mustCreate(t, s, name, "x", opts)
-	if _, err := s.Update(t.Context(), name, []byte("y"), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Update(t.Context(), name, []byte("y")); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if opts.DestroyArchivedOnly {
@@ -285,10 +286,10 @@ func testArchive(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Get of an archived secret returned %v, want ErrArchived", err)
 	}
-	if _, err := s.Create(t.Context(), name, []byte("new"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.Create(t.Context(), name, []byte("new")); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Create of an archived secret returned %v, want ErrArchived", err)
 	}
-	if _, err := s.Update(t.Context(), name, []byte("new"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.Update(t.Context(), name, []byte("new")); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Update of an archived secret returned %v, want ErrArchived", err)
 	}
 	if got := mustList(t, s, prefix); len(got) != 1 || got[0].Name != name || got[0].Status != secrets.StatusArchived {
@@ -307,7 +308,7 @@ func testArchive(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	if got := mustList(t, s, prefix); len(got) != 1 || got[0].Status != secrets.StatusActive {
 		t.Errorf("List of a restored secret returned %v, want %s active", got, name)
 	}
-	if _, err := s.Update(t.Context(), name, []byte("after"), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Update(t.Context(), name, []byte("after")); err != nil {
 		t.Errorf("Update after Restore: %v", err)
 	}
 }
@@ -348,7 +349,7 @@ func testTextValues(t *testing.T, s secrets.Store, prefix string, opts Options) 
 		if got := mustGet(t, s, name); string(got.Value) != value {
 			t.Errorf("%s holds %q, want %q", name, got.Value, value)
 		}
-		if _, err := s.Update(t.Context(), name, []byte(value+"!"), secrets.WriteOptions{}); err != nil {
+		if _, err := s.Update(t.Context(), name, []byte(value+"!")); err != nil {
 			t.Fatalf("Update(%q): %v", name, err)
 		}
 		if got := mustGet(t, s, name); string(got.Value) != value+"!" {
@@ -359,25 +360,33 @@ func testTextValues(t *testing.T, s secrets.Store, prefix string, opts Options) 
 
 // testBinaryValues checks text writes reject invalid UTF-8, and binary
 // writes store any bytes: unchanged, or as base64 in a text-only store.
+// Binary reads return the original bytes on every store.
 func testBinaryValues(t *testing.T, s secrets.Store, prefix string, opts Options) {
 	name := prefix + "secret"
 	value := []byte{0x00, 0xff, 0xfe, 0x80, 'k', 'e', 'y'}
-	if _, err := s.Create(t.Context(), name, value, secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidValue) {
+	if _, err := s.Create(t.Context(), name, value); !errors.Is(err, secrets.ErrInvalidValue) {
 		t.Errorf("creating invalid UTF-8 as text returned %v, want ErrInvalidValue", err)
 	}
 	if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("Get after a rejected Create returned %v, want ErrNotFound", err)
 	}
 
-	binary := secrets.WriteOptions{Binary: true}
-	if _, err := s.Create(t.Context(), name, value, binary); err != nil {
+	binary := secrets.Binary()
+	info, err := s.Create(t.Context(), name, value, binary)
+	if err != nil {
 		t.Fatalf("creating a binary value: %v", err)
 	}
 	cleanup(t, s, name, opts)
 	if got, want := mustGet(t, s, name).Value, stored(value, opts); !bytes.Equal(got, want) {
 		t.Errorf("%s holds %q after a binary Create, want %q", name, got, want)
 	}
-	if _, err := s.Update(t.Context(), name, value[1:], secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidValue) {
+	if got, err := s.Get(t.Context(), name, binary); err != nil || !bytes.Equal(got.Value, value) {
+		t.Errorf("binary Get returned %q and %v, want %q", got.Value, err, value)
+	}
+	if got, err := s.GetVersion(t.Context(), name, info.Version, binary); err != nil || !bytes.Equal(got.Value, value) {
+		t.Errorf("binary GetVersion returned %q and %v, want %q", got.Value, err, value)
+	}
+	if _, err := s.Update(t.Context(), name, value[1:]); !errors.Is(err, secrets.ErrInvalidValue) {
 		t.Errorf("updating with invalid UTF-8 as text returned %v, want ErrInvalidValue", err)
 	}
 
@@ -388,6 +397,18 @@ func testBinaryValues(t *testing.T, s secrets.Store, prefix string, opts Options
 	}
 	if got, want := mustGet(t, s, name).Value, stored(text, opts); !bytes.Equal(got, want) {
 		t.Errorf("%s holds %q after a binary Update, want %q", name, got, want)
+	}
+
+	// Text that isn't base64 can't be read as binary from a text-only store.
+	if _, err := s.Update(t.Context(), name, text); err != nil {
+		t.Fatalf("updating with a text value: %v", err)
+	}
+	got, err := s.Get(t.Context(), name, binary)
+	switch {
+	case opts.Base64Binary && !errors.Is(err, secrets.ErrInvalidValue):
+		t.Errorf("binary Get of text that isn't base64 returned %v, want ErrInvalidValue", err)
+	case !opts.Base64Binary && (err != nil || !bytes.Equal(got.Value, text)):
+		t.Errorf("binary Get of text returned %q and %v, want %q", got.Value, err, text)
 	}
 }
 
@@ -426,8 +447,8 @@ func testInvalidNames(t *testing.T, s secrets.Store, prefix string, _ Options) {
 	ctx := t.Context()
 	for _, name := range []string{"", prefix + "Upper", prefix + "under_score", prefix + "a//b", "/" + prefix + "lead", prefix + "trail-", prefix + "a--b"} {
 		calls := map[string]func() error{
-			"Create":     func() error { _, err := s.Create(ctx, name, []byte("x"), secrets.WriteOptions{}); return err },
-			"Update":     func() error { _, err := s.Update(ctx, name, []byte("x"), secrets.WriteOptions{}); return err },
+			"Create":     func() error { _, err := s.Create(ctx, name, []byte("x")); return err },
+			"Update":     func() error { _, err := s.Update(ctx, name, []byte("x")); return err },
 			"Get":        func() error { _, err := s.Get(ctx, name); return err },
 			"GetVersion": func() error { _, err := s.GetVersion(ctx, name, "1"); return err },
 			"Destroy":    func() error { return s.Destroy(ctx, name) },
@@ -448,7 +469,7 @@ func testInvalidNames(t *testing.T, s secrets.Store, prefix string, _ Options) {
 // ends.
 func mustCreate(t *testing.T, s secrets.Store, name, value string, opts Options) secrets.SecretInfo {
 	t.Helper()
-	info, err := s.Create(t.Context(), name, []byte(value), secrets.WriteOptions{})
+	info, err := s.Create(t.Context(), name, []byte(value))
 	if err != nil {
 		t.Fatalf("Create(%q): %v", name, err)
 	}

@@ -12,7 +12,7 @@
 // mapped store's List skips it.
 //
 // Key Vault only holds text, so binary values are stored as padded standard
-// base64, which Get returns as is. Versions are Key Vault version IDs.
+// base64, which binary reads decode. Versions are Key Vault version IDs.
 //
 // Archive deletes a secret, which Key Vault keeps until the vault's
 // retention period ends, and Restore recovers it. Until then, the secret is

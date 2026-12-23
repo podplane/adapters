@@ -38,7 +38,7 @@ func TestArchiveHelpers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			inner := &memory.Store{}
 			s := tc.wrap(inner)
-			if _, err := s.Create(t.Context(), "app/key", []byte("v"), secrets.WriteOptions{}); err != nil {
+			if _, err := s.Create(t.Context(), "app/key", []byte("v")); err != nil {
 				t.Fatal(err)
 			}
 			if got := secrets.Supports(s, secrets.FeatureArchive); got != tc.want {

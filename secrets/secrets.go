@@ -34,7 +34,8 @@ var (
 	ErrRestoreUnsupported = errors.New("restore is not supported by this provider")
 
 	// ErrInvalidValue means the value can't be written, such as text that
-	// isn't valid UTF-8.
+	// isn't valid UTF-8, or can't be read as binary because it isn't
+	// base64.
 	ErrInvalidValue = errors.New("invalid secret value")
 )
 
@@ -55,13 +56,75 @@ type SecretInfo struct {
 	Version string
 }
 
-// WriteOptions controls a Create or Update.
-type WriteOptions struct {
-	// Binary writes value as raw bytes. Without it, value must be valid
-	// UTF-8 text. Providers that only hold text store binary values as
-	// padded standard base64, and Get returns that text.
+// ReadOption configures a Get or GetVersion.
+type ReadOption interface {
+	applyRead(*ReadOptions)
+}
+
+// WriteOption configures a Create or Update.
+type WriteOption interface {
+	applyWrite(*WriteOptions)
+}
+
+// Option configures both reads and writes.
+type Option interface {
+	ReadOption
+	WriteOption
+}
+
+// ReadOptions are the settings a Get or GetVersion's options make. Adapters
+// read them with NewReadOptions.
+type ReadOptions struct {
+	// Binary is set by Binary.
 	Binary bool
 }
+
+// WriteOptions are the settings a Create or Update's options make. Adapters
+// read them with NewWriteOptions.
+type WriteOptions struct {
+	// Binary is set by Binary.
+	Binary bool
+}
+
+// NewReadOptions returns the settings opts make.
+func NewReadOptions(opts ...ReadOption) ReadOptions {
+	var o ReadOptions
+	for _, opt := range opts {
+		opt.applyRead(&o)
+	}
+	return o
+}
+
+// NewWriteOptions returns the settings opts make.
+func NewWriteOptions(opts ...WriteOption) WriteOptions {
+	var o WriteOptions
+	for _, opt := range opts {
+		opt.applyWrite(&o)
+	}
+	return o
+}
+
+// Binary treats a value as raw bytes rather than UTF-8 text.
+//
+// On a write, the value can be any bytes. Providers that only hold text
+// store it as padded standard base64.
+//
+// On a read, it returns a value written in binary mode as its original
+// bytes, decoding the base64 on text-only providers. Without it, those
+// providers return the base64 text, so use it for every value written in
+// binary mode. Other providers return the same bytes either way.
+func Binary() Option {
+	return binary{}
+}
+
+// binary is the option Binary returns.
+type binary struct{}
+
+// applyRead sets ReadOptions.Binary.
+func (binary) applyRead(o *ReadOptions) { o.Binary = true }
+
+// applyWrite sets WriteOptions.Binary.
+func (binary) applyWrite(o *WriteOptions) { o.Binary = true }
 
 // Status is a secret's state, as List reports it.
 type Status string
@@ -95,23 +158,25 @@ type Entry struct {
 // Other errors wrap the provider's own, so errors.As can still inspect them.
 type Store interface {
 	// Get returns a secret's current version. It returns ErrNotFound if the
-	// secret doesn't exist and ErrArchived if it's archived.
-	Get(ctx context.Context, name string) (Secret, error)
+	// secret doesn't exist, ErrArchived if it's archived, and
+	// ErrInvalidValue if read with Binary and the value isn't base64.
+	Get(ctx context.Context, name string, opts ...ReadOption) (Secret, error)
 
 	// GetVersion returns one version of a secret. It returns ErrNotFound if
-	// the secret or that version doesn't exist, and ErrArchived if that
-	// version is archived.
-	GetVersion(ctx context.Context, name, version string) (Secret, error)
+	// the secret or that version doesn't exist, ErrArchived if that version
+	// is archived, and ErrInvalidValue if read with Binary and the value
+	// isn't base64.
+	GetVersion(ctx context.Context, name, version string, opts ...ReadOption) (Secret, error)
 
 	// Create creates a secret holding value. It returns ErrAlreadyExists if
 	// the secret exists, ErrArchived if it's archived, and ErrInvalidValue
 	// if value can't be written.
-	Create(ctx context.Context, name string, value []byte, opts WriteOptions) (SecretInfo, error)
+	Create(ctx context.Context, name string, value []byte, opts ...WriteOption) (SecretInfo, error)
 
 	// Update writes value as an existing secret's new version. It returns
 	// ErrNotFound if the secret doesn't exist, ErrArchived if it's
 	// archived, and ErrInvalidValue if value can't be written.
-	Update(ctx context.Context, name string, value []byte, opts WriteOptions) (SecretInfo, error)
+	Update(ctx context.Context, name string, value []byte, opts ...WriteOption) (SecretInfo, error)
 
 	// Destroy permanently deletes a secret and all its versions, so it can
 	// be created again. It returns ErrNotFound if the secret doesn't exist,

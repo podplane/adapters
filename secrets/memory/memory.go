@@ -36,8 +36,9 @@ var _ secrets.Archiver = (*Store)(nil)
 // PortableNames maps secret names to the store's names, which are the same.
 var PortableNames = secrets.NameMapping{Separator: "/"}
 
-// Get returns a secret's current version.
-func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
+// Get returns a secret's current version. Values are returned as stored,
+// so read options have no effect.
+func (s *Store) Get(ctx context.Context, name string, _ ...secrets.ReadOption) (secrets.Secret, error) {
 	if err := validate(ctx, "get", name); err != nil {
 		return secrets.Secret{}, err
 	}
@@ -50,8 +51,9 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 	return sec.version(name, len(sec.versions)), nil
 }
 
-// GetVersion returns one version of a secret.
-func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
+// GetVersion returns one version of a secret. Values are returned as
+// stored, so read options have no effect.
+func (s *Store) GetVersion(ctx context.Context, name, version string, _ ...secrets.ReadOption) (secrets.Secret, error) {
 	if err := validate(ctx, "get", name); err != nil {
 		return secrets.Secret{}, err
 	}
@@ -69,7 +71,8 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 }
 
 // Create creates a secret.
-func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Create(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validateWrite(ctx, "create", name, value, opts); err != nil {
 		return secrets.SecretInfo{}, err
 	}
@@ -90,7 +93,8 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 }
 
 // Update writes an existing secret's new version.
-func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
+func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
+	opts := secrets.NewWriteOptions(options...)
 	if err := validateWrite(ctx, "update", name, value, opts); err != nil {
 		return secrets.SecretInfo{}, err
 	}

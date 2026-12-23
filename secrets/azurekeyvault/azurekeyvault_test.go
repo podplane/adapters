@@ -89,7 +89,7 @@ func TestCreateArchivedRace(t *testing.T) {
 	f.beforeSet = func(f *fakeVault, name string) {
 		f.deleted[name] = []fakeVersion{{id: strings.Repeat("0", 32), value: "theirs"}}
 	}
-	if _, err := s.Create(t.Context(), "app-key", []byte("ours"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.Create(t.Context(), "app-key", []byte("ours")); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Create returned %v, want ErrArchived", err)
 	}
 }
@@ -105,7 +105,7 @@ func TestNames(t *testing.T) {
 	mustCreate(t, s, fits, "v")
 	before := f.requestCount()
 	for _, name := range []string{"", fits + "a", "under_score", "a/b", "dot.name"} {
-		if _, err := s.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidName) {
+		if _, err := s.Create(t.Context(), name, []byte("v")); !errors.Is(err, secrets.ErrInvalidName) {
 			t.Errorf("Create(%q) returned %v, want ErrInvalidName", name, err)
 		}
 	}
@@ -164,7 +164,7 @@ func TestGetVersionMalformed(t *testing.T) {
 // mustCreate creates a secret holding text.
 func mustCreate(t *testing.T, s *azurekeyvault.Store, name, value string) {
 	t.Helper()
-	if _, err := s.Create(t.Context(), name, []byte(value), secrets.WriteOptions{}); err != nil {
+	if _, err := s.Create(t.Context(), name, []byte(value)); err != nil {
 		t.Fatalf("Create(%q): %v", name, err)
 	}
 }
