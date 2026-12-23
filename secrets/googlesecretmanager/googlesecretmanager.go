@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,7 +34,8 @@ var castagnoli = crc32.MakeTable(crc32.Castagnoli)
 // Credentials, such as GOOGLE_APPLICATION_CREDENTIALS or the metadata
 // server, and are never read from configuration files.
 type Config struct {
-	// Project is the ID of the project that holds the secrets.
+	// Project is the default project for plain IDs and List. Leave it
+	// empty to use only full resource names.
 	Project string `json:"project"`
 	// Location makes the Store use regional secrets in that location, such
 	// as "us-central1", instead of global ones.
@@ -43,11 +45,10 @@ type Config struct {
 // Store is a secrets.Archiver backed by Secret Manager.
 type Store struct {
 	client *secretmanager.Client
-	// parent is the resource name secrets are created under.
+	// parent is the default project or location for plain secret IDs and List.
 	parent string
-	// regional means secrets are regional, so they have no replication
-	// policy.
-	regional bool
+	// location identifies the client's endpoint, or is empty for global.
+	location string
 	// owned means Close closes client, which New created.
 	owned bool
 }
@@ -62,9 +63,6 @@ var PortableNames = secrets.NameMapping{Separator: "_"}
 // New returns a Store for cfg, with a new client. A regional Store's client
 // uses the location's regional endpoint. Close it when done.
 func New(ctx context.Context, cfg Config) (*Store, error) {
-	if cfg.Project == "" {
-		return nil, errors.New("googlesecretmanager: project is required")
-	}
 	var opts []option.ClientOption
 	if cfg.Location != "" {
 		opts = append(opts, option.WithEndpoint("secretmanager."+cfg.Location+".rep.googleapis.com:443"))
@@ -82,11 +80,14 @@ func New(ctx context.Context, cfg Config) (*Store, error) {
 // client. For regional secrets, client must use the location's regional
 // endpoint. Closing the Store doesn't close client.
 func NewFromClient(client *secretmanager.Client, cfg Config) *Store {
-	parent := "projects/" + cfg.Project
-	if cfg.Location != "" {
-		parent += "/locations/" + cfg.Location
+	s := &Store{client: client, location: cfg.Location}
+	if cfg.Project != "" {
+		s.parent = "projects/" + cfg.Project
+		if cfg.Location != "" {
+			s.parent += "/locations/" + cfg.Location
+		}
 	}
-	return &Store{client: client, parent: parent, regional: cfg.Location != ""}
+	return s
 }
 
 // Close closes the client if New created it.
@@ -100,28 +101,28 @@ func (s *Store) Close() error {
 // Get returns a secret's latest version. Values are returned as stored, so
 // ReadOptions has no effect.
 func (s *Store) Get(ctx context.Context, name string, _ ...secrets.ReadOption) (secrets.Secret, error) {
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	secret, err := s.access(ctx, name, "latest")
+	secret, err := s.access(ctx, name, resource, "latest")
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, err)
 	}
 	return secret, nil
 }
 
-// GetVersion returns one version of a secret. Values are returned as
-// stored, so read options have no effect.
+// GetVersion reads a version by number, alias or "latest". Values are
+// returned as stored, so read options have no effect.
 func (s *Store) GetVersion(ctx context.Context, name, version string, _ ...secrets.ReadOption) (secrets.Secret, error) {
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	if n, err := strconv.ParseUint(version, 10, 63); err != nil || n == 0 {
-		// Secret Manager would read "latest" or an alias, or reject the
-		// name as invalid.
+	if !validVersion(version) {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	secret, err := s.access(ctx, name, version)
+	secret, err := s.access(ctx, name, resource, version)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, err)
 	}
@@ -132,8 +133,8 @@ func (s *Store) GetVersion(ctx context.Context, name, version string, _ ...secre
 // Manager refuses to read a version that isn't enabled, so access looks up
 // its state to report a disabled version as archived and a destroyed one as
 // missing.
-func (s *Store) access(ctx context.Context, name, version string) (secrets.Secret, error) {
-	versionName := s.secretName(name) + "/versions/" + version
+func (s *Store) access(ctx context.Context, name, resource, version string) (secrets.Secret, error) {
+	versionName := resource + "/versions/" + version
 	resp, err := s.client.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{Name: versionName})
 	if status.Code(err) == codes.FailedPrecondition {
 		v, vErr := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: versionName})
@@ -159,32 +160,34 @@ func (s *Store) access(ctx context.Context, name, version string) (secrets.Secre
 // bytes, so binary values are stored as given.
 func (s *Store) Create(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
 	opts := secrets.NewWriteOptions(options...)
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	if !opts.Binary && !utf8.Valid(value) {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: text must be valid UTF-8: %w", name, secrets.ErrInvalidValue)
 	}
 	secret := &secretmanagerpb.Secret{}
-	if !s.regional {
+	if s.location == "" {
 		secret.Replication = &secretmanagerpb.Replication{
 			Replication: &secretmanagerpb.Replication_Automatic_{Automatic: &secretmanagerpb.Replication_Automatic{}},
 		}
 	}
+	id := path.Base(resource)
 	created, err := s.client.CreateSecret(ctx, &secretmanagerpb.CreateSecretRequest{
-		Parent:   s.parent,
-		SecretId: name,
+		Parent:   strings.TrimSuffix(resource, "/secrets/"+id),
+		SecretId: id,
 		Secret:   secret,
 	})
 	if status.Code(err) == codes.AlreadyExists {
-		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, s.existsError(ctx, name))
+		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, s.existsError(ctx, resource))
 	}
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, mapError(err))
 	}
 	// Only the creator adds the first version: an existing secret with no
 	// versions may belong to a creator still adding one.
-	info, err := s.addVersion(ctx, name, value)
+	info, err := s.addVersion(ctx, name, resource, value)
 	if err == nil {
 		return info, nil
 	}
@@ -217,13 +220,14 @@ func (s *Store) existsError(ctx context.Context, name string) error {
 // Update adds a version to a secret whose latest version is enabled.
 func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
 	opts := secrets.NewWriteOptions(options...)
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	if !opts.Binary && !utf8.Valid(value) {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: text must be valid UTF-8: %w", name, secrets.ErrInvalidValue)
 	}
-	state, err := s.latestState(ctx, name)
+	state, err := s.latestState(ctx, resource)
 	switch {
 	case err != nil:
 	case state == secretmanagerpb.SecretVersion_DISABLED:
@@ -234,7 +238,7 @@ func (s *Store) Update(ctx context.Context, name string, value []byte, options .
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, err)
 	}
-	info, err := s.addVersion(ctx, name, value)
+	info, err := s.addVersion(ctx, name, resource, value)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, mapError(err))
 	}
@@ -268,10 +272,10 @@ func (s *Store) rollback(ctx context.Context, secret *secretmanagerpb.Secret) er
 
 // addVersion adds a version to an existing secret, returning the gRPC
 // error unmapped.
-func (s *Store) addVersion(ctx context.Context, name string, value []byte) (secrets.SecretInfo, error) {
+func (s *Store) addVersion(ctx context.Context, name, resource string, value []byte) (secrets.SecretInfo, error) {
 	sum := int64(crc32.Checksum(value, castagnoli))
 	v, err := s.client.AddSecretVersion(ctx, &secretmanagerpb.AddSecretVersionRequest{
-		Parent:  s.secretName(name),
+		Parent:  resource,
 		Payload: &secretmanagerpb.SecretPayload{Data: value, DataCrc32C: &sum},
 	})
 	if err != nil {
@@ -283,10 +287,11 @@ func (s *Store) addVersion(ctx context.Context, name string, value []byte) (secr
 // Archive disables every enabled version of a secret, so a later Destroy
 // can remove them.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
-	versions, err := s.versions(ctx, name)
+	versions, err := s.versions(ctx, resource)
 	if err != nil {
 		return fmt.Errorf("archive %s: %w", name, err)
 	}
@@ -310,10 +315,11 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 
 // Restore enables a secret's latest version. Older versions stay disabled.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
-	latest, err := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: s.secretName(name) + "/versions/latest"})
+	latest, err := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: resource + "/versions/latest"})
 	if err != nil {
 		return fmt.Errorf("restore %s: %w", name, mapError(err))
 	}
@@ -332,10 +338,11 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 // that's changed since it looked, but not versions added meanwhile, so stop
 // other writers first.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := validID(name); err != nil {
+	resource, err := s.resolve(name)
+	if err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
-	if err := s.destroy(ctx, name); err != nil {
+	if err := s.destroy(ctx, resource); err != nil {
 		return fmt.Errorf("destroy %s: %w", name, err)
 	}
 	return nil
@@ -343,7 +350,7 @@ func (s *Store) Destroy(ctx context.Context, name string) error {
 
 // destroy implements Destroy for a valid name.
 func (s *Store) destroy(ctx context.Context, name string) error {
-	secret, err := s.client.GetSecret(ctx, &secretmanagerpb.GetSecretRequest{Name: s.secretName(name)})
+	secret, err := s.client.GetSecret(ctx, &secretmanagerpb.GetSecretRequest{Name: name})
 	if err != nil {
 		return mapError(err)
 	}
@@ -374,7 +381,7 @@ func (s *Store) destroy(ctx context.Context, name string) error {
 	}
 	// The versions must belong to the secret whose etag we have, or we could
 	// destroy a replacement's versions before its delete fails.
-	current, err := s.client.GetSecret(ctx, &secretmanagerpb.GetSecretRequest{Name: s.secretName(name)})
+	current, err := s.client.GetSecret(ctx, &secretmanagerpb.GetSecretRequest{Name: name})
 	if err != nil {
 		return mapError(err)
 	}
@@ -393,14 +400,14 @@ func (s *Store) destroy(ctx context.Context, name string) error {
 			return errors.New("it has a version pending destruction; wait for it to be destroyed before retrying")
 		}
 	}
-	return mapError(s.client.DeleteSecret(ctx, &secretmanagerpb.DeleteSecretRequest{Name: s.secretName(name), Etag: secret.GetEtag()}))
+	return mapError(s.client.DeleteSecret(ctx, &secretmanagerpb.DeleteSecretRequest{Name: name, Etag: secret.GetEtag()}))
 }
 
 // versions returns every version of a secret, reading them all before the
 // caller changes any.
 func (s *Store) versions(ctx context.Context, name string) ([]*secretmanagerpb.SecretVersion, error) {
 	var versions []*secretmanagerpb.SecretVersion
-	it := s.client.ListSecretVersions(ctx, &secretmanagerpb.ListSecretVersionsRequest{Parent: s.secretName(name)})
+	it := s.client.ListSecretVersions(ctx, &secretmanagerpb.ListSecretVersionsRequest{Parent: name})
 	for {
 		v, err := it.Next()
 		if errors.Is(err, iterator.Done) {
@@ -416,7 +423,7 @@ func (s *Store) versions(ctx context.Context, name string) ([]*secretmanagerpb.S
 // latestState returns the state of a secret's latest version, or
 // STATE_UNSPECIFIED if it has none or doesn't exist.
 func (s *Store) latestState(ctx context.Context, name string) (secretmanagerpb.SecretVersion_State, error) {
-	v, err := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: s.secretName(name) + "/versions/latest"})
+	v, err := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: name + "/versions/latest"})
 	switch {
 	case status.Code(err) == codes.NotFound:
 		return secretmanagerpb.SecretVersion_STATE_UNSPECIFIED, nil
@@ -432,8 +439,21 @@ func (s *Store) latestState(ctx context.Context, name string) (secretmanagerpb.S
 // secrets with no versions, or whose latest is destroyed, as the Podplane
 // operator does.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
+	parent, base := s.parent, ""
+	if strings.Contains(prefix, "/") {
+		m := resourcePrefix.FindStringSubmatch(prefix)
+		if m == nil || m[2] != s.location {
+			return nil, fmt.Errorf("list: %w: invalid resource prefix %q for this endpoint", secrets.ErrInvalidName, prefix)
+		}
+		parent = m[1]
+		// Google can return a project number in place of the requested ID.
+		base = parent + "/secrets/"
+	}
+	if parent == "" {
+		return nil, errors.New("list: a default project is required")
+	}
 	var entries []secrets.Entry
-	it := s.client.ListSecrets(ctx, &secretmanagerpb.ListSecretsRequest{Parent: s.parent})
+	it := s.client.ListSecrets(ctx, &secretmanagerpb.ListSecretsRequest{Parent: parent})
 	for {
 		secret, err := it.Next()
 		if errors.Is(err, iterator.Done) {
@@ -442,12 +462,12 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", prefix, err)
 		}
-		name := path.Base(secret.GetName())
+		name := base + path.Base(secret.GetName())
 		if !strings.HasPrefix(name, prefix) {
 			continue
 		}
 		entry := secrets.Entry{Name: name, Status: secrets.StatusActive}
-		switch state, err := s.latestState(ctx, name); {
+		switch state, err := s.latestState(ctx, secret.GetName()); {
 		case err != nil:
 			entry.Status = secrets.StatusUnknown
 		case state == secretmanagerpb.SecretVersion_STATE_UNSPECIFIED, state == secretmanagerpb.SecretVersion_DESTROYED:
@@ -461,22 +481,54 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	return entries, nil
 }
 
-// secretName returns a secret's resource name.
-func (s *Store) secretName(id string) string {
-	return s.parent + "/secrets/" + id
+// parentPattern captures the optional regional endpoint in a resource path.
+const parentPattern = `projects/[a-zA-Z0-9][a-zA-Z0-9.:-]*(?:/locations/([a-zA-Z0-9-]+))?`
+
+// resourcePrefix allows an empty ID prefix to list the entire parent.
+var resourcePrefix = regexp.MustCompile(`^(` + parentPattern + `)/secrets/[a-zA-Z0-9_-]{0,255}$`)
+
+// reference captures the unversioned name, optional location and version.
+var reference = regexp.MustCompile(`^((?:` + parentPattern + `/secrets/)?[a-zA-Z0-9_-]{1,255})` +
+	`(?:/versions/([^/]+))?$`)
+
+var alias = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,62}$`)
+
+// validVersion accepts positive version numbers, aliases and "latest".
+func validVersion(version string) bool {
+	if alias.MatchString(version) {
+		return version != "NEW"
+	}
+	n, err := strconv.ParseUint(version, 10, 63)
+	return err == nil && n > 0
 }
 
-// validID returns an error matching secrets.ErrInvalidName unless id is a
-// secret ID: 1 to 255 letters, digits, "_" and "-".
-func validID(id string) error {
-	ok := id != "" && len(id) <= 255
-	for _, c := range []byte(id) {
-		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-')
+// SplitReference separates an optional /versions/number or /versions/alias
+// suffix from a configuration path. Pass name to Get if version is empty,
+// or both to GetVersion otherwise. Invalid paths match secrets.ErrInvalidName.
+func SplitReference(ref string) (name, version string, err error) {
+	m := reference.FindStringSubmatch(ref)
+	if m == nil || m[3] != "" && !validVersion(m[3]) {
+		return "", "", fmt.Errorf("%w: invalid Secret Manager reference %q", secrets.ErrInvalidName, ref)
 	}
-	if !ok {
-		return fmt.Errorf("%w: %q must be 1 to 255 letters, digits, \"_\" and \"-\"", secrets.ErrInvalidName, id)
+	return m[1], m[3], nil
+}
+
+// resolve expands a plain ID or checks a resource against the client endpoint.
+func (s *Store) resolve(name string) (string, error) {
+	m := reference.FindStringSubmatch(name)
+	if m == nil || m[3] != "" {
+		return "", fmt.Errorf("%w: expected an unversioned secret ID or resource name, got %q", secrets.ErrInvalidName, name)
 	}
-	return nil
+	if !strings.Contains(name, "/") {
+		if s.parent == "" {
+			return "", fmt.Errorf("%w: a plain secret ID requires a default project", secrets.ErrInvalidName)
+		}
+		return s.parent + "/secrets/" + name, nil
+	}
+	if m[2] != s.location {
+		return "", fmt.Errorf("%w: %q doesn't match the client endpoint (configured location %q)", secrets.ErrInvalidName, name, s.location)
+	}
+	return name, nil
 }
 
 // mapError wraps err with the secrets error it means, if any. It returns

@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,9 +85,6 @@ func NewFromClient(client *ssm.Client) *Store {
 // decodes a binary value's base64.
 func (s *Store) Get(ctx context.Context, name string, options ...secrets.ReadOption) (secrets.Secret, error) {
 	opts := secrets.NewReadOptions(options...)
-	if err := validName(name); err != nil {
-		return secrets.Secret{}, fmt.Errorf("get: %w", err)
-	}
 	secret, err := s.get(ctx, name, "", opts)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, err)
@@ -94,14 +92,11 @@ func (s *Store) Get(ctx context.Context, name string, options ...secrets.ReadOpt
 	return secret, nil
 }
 
-// GetVersion returns one version of a secret. Read with secrets.Binary, it
-// decodes a binary value's base64.
+// GetVersion accepts a version number or label and returns the resolved
+// version number. Read with secrets.Binary, it decodes a binary value's base64.
 func (s *Store) GetVersion(ctx context.Context, name, version string, options ...secrets.ReadOption) (secrets.Secret, error) {
 	opts := secrets.NewReadOptions(options...)
-	if err := validName(name); err != nil {
-		return secrets.Secret{}, fmt.Errorf("get: %w", err)
-	}
-	if n, err := strconv.ParseUint(version, 10, 63); err != nil || n == 0 {
+	if !validVersion(version) {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
 	secret, err := s.get(ctx, name, version, opts)
@@ -114,11 +109,19 @@ func (s *Store) GetVersion(ctx context.Context, name, version string, options ..
 // get reads a secret's parameter, at version if it isn't empty, decoding
 // its base64 if opts.Binary is set.
 func (s *Store) get(ctx context.Context, name, version string, opts secrets.ReadOptions) (secrets.Secret, error) {
+	region, err := readRegion(name)
+	if err != nil {
+		return secrets.Secret{}, err
+	}
 	selector := name
 	if version != "" {
 		selector += ":" + version
 	}
-	out, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: &selector, WithDecryption: aws.Bool(true)})
+	out, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: &selector, WithDecryption: aws.Bool(true)}, func(o *ssm.Options) {
+		if region != "" {
+			o.Region = region
+		}
+	})
 	if err != nil {
 		return secrets.Secret{}, mapError(err)
 	}
@@ -206,11 +209,21 @@ func (s *Store) Destroy(ctx context.Context, name string) error {
 	return nil
 }
 
-// List returns the secrets whose names start with prefix, which are all
-// active.
+// List returns active parameters. An ARN prefix selects a region and owner,
+// including parameters shared with the caller through AWS RAM.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
 	input := &ssm.DescribeParametersInput{}
-	if prefix != "" {
+	var options []func(*ssm.Options)
+	qualified := strings.HasPrefix(prefix, "arn:")
+	if qualified {
+		m := parameterARN.FindStringSubmatch(prefix)
+		if m == nil || len(prefix) > 1011 || strings.Contains(m[3], "//") {
+			return nil, fmt.Errorf("list: %w: invalid parameter ARN prefix %q", secrets.ErrInvalidName, prefix)
+		}
+		// Both flat names and rooted paths start with parameter/ in ARNs,
+		// so a single Name filter can't match both.
+		options = append(options, func(o *ssm.Options) { o.Region = m[2] })
+	} else if prefix != "" {
 		input.ParameterFilters = []types.ParameterStringFilter{{
 			Key:    aws.String("Name"),
 			Option: aws.String("BeginsWith"),
@@ -218,20 +231,77 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 		}}
 	}
 	var entries []secrets.Entry
-	for pages := ssm.NewDescribeParametersPaginator(s.client, input); pages.HasMorePages(); {
-		page, err := pages.NextPage(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("list %s: %w", prefix, err)
-		}
-		for _, p := range page.Parameters {
-			// Check the prefix too, in case a store matches it loosely.
-			if name := aws.ToString(p.Name); strings.HasPrefix(name, prefix) {
-				entries = append(entries, secrets.Entry{Name: name, Status: secrets.StatusActive})
+	for {
+		for pages := ssm.NewDescribeParametersPaginator(s.client, input); pages.HasMorePages(); {
+			page, err := pages.NextPage(ctx, options...)
+			if err != nil {
+				return nil, fmt.Errorf("list %s: %w", prefix, err)
+			}
+			for _, p := range page.Parameters {
+				name := aws.ToString(p.Name)
+				if qualified {
+					name = aws.ToString(p.ARN)
+				}
+				if strings.HasPrefix(name, prefix) {
+					entries = append(entries, secrets.Entry{Name: name, Status: secrets.StatusActive})
+				}
 			}
 		}
+		// One ARN prefix has exactly one owner. Only look for shared
+		// parameters if the caller's own parameters didn't match.
+		if !qualified || len(entries) > 0 || input.Shared != nil {
+			break
+		}
+		input.Shared = aws.Bool(true)
 	}
 	slices.SortFunc(entries, func(a, b secrets.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries, nil
+}
+
+// SplitReference separates a configured name or ARN from an optional
+// :version or :label. Pass the result to Get if version is empty, or
+// GetVersion otherwise.
+func SplitReference(ref string) (name, version string, err error) {
+	name = ref
+	// The colons in an unversioned ARN all precede the parameter/ path.
+	if i := strings.LastIndexAny(ref, ":/"); i >= 0 && ref[i] == ':' {
+		name, version = ref[:i], ref[i+1:]
+		if !validVersion(version) {
+			return "", "", fmt.Errorf("%w: invalid parameter selector in %q", secrets.ErrInvalidName, ref)
+		}
+	}
+	if _, err := readRegion(name); err != nil {
+		return "", "", err
+	}
+	return name, version, nil
+}
+
+// parameterARN captures the region and rooted name or prefix of a parameter.
+var parameterARN = regexp.MustCompile(`^arn:aws(-[a-z0-9-]+)?:ssm:([a-z0-9-]+):[0-9]{12}:parameter(/[a-zA-Z0-9_./-]*)$`)
+
+// readRegion validates a read target and returns its region if explicit.
+// PutParameter and DeleteParameter only accept names.
+func readRegion(name string) (string, error) {
+	if !strings.HasPrefix(name, "arn:") {
+		return "", validName(name)
+	}
+	m := parameterARN.FindStringSubmatch(name)
+	if m == nil || len(name) > 1011 {
+		return "", fmt.Errorf("%w: invalid parameter ARN %q", secrets.ErrInvalidName, name)
+	}
+	return m[2], validName(m[3])
+}
+
+// label matches Parameter Store's label alphabet and length limit.
+var label = regexp.MustCompile(`^[a-zA-Z_.-][a-zA-Z0-9_.-]{0,99}$`)
+
+// validVersion accepts positive version numbers and non-reserved labels.
+func validVersion(version string) bool {
+	if n, err := strconv.ParseUint(version, 10, 63); err == nil {
+		return n > 0
+	}
+	lower := strings.ToLower(version)
+	return label.MatchString(version) && !strings.HasPrefix(lower, "aws") && !strings.HasPrefix(lower, "ssm")
 }
 
 // Limits on parameter names.

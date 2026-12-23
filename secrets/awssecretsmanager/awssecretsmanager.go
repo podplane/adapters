@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -91,10 +92,11 @@ func NewFromClient(client *secretsmanager.Client) *Store {
 // Get returns a secret's current version. Values are returned as stored,
 // so read options have no effect.
 func (s *Store) Get(ctx context.Context, name string, _ ...secrets.ReadOption) (secrets.Secret, error) {
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name)})
+	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name)}, region)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, mapError(err))
 	}
@@ -104,14 +106,15 @@ func (s *Store) Get(ctx context.Context, name string, _ ...secrets.ReadOption) (
 // GetVersion returns one version of a secret. Values are returned as
 // stored, so read options have no effect.
 func (s *Store) GetVersion(ctx context.Context, name, version string, _ ...secrets.ReadOption) (secrets.Secret, error) {
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if len(version) < 32 || len(version) > 64 {
 		// Secrets Manager rejects these as invalid rather than missing.
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name), VersionId: &version})
+	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name), VersionId: &version}, region)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, mapError(err))
 	}
@@ -142,7 +145,8 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, options .
 // Update writes an existing secret's new version.
 func (s *Store) Update(ctx context.Context, name string, value []byte, options ...secrets.WriteOption) (secrets.SecretInfo, error) {
 	opts := secrets.NewWriteOptions(options...)
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	text, binary, err := payload(value, opts)
@@ -153,7 +157,7 @@ func (s *Store) Update(ctx context.Context, name string, value []byte, options .
 		SecretId:     aws.String(name),
 		SecretString: text,
 		SecretBinary: binary,
-	})
+	}, region)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, mapError(err))
 	}
@@ -175,13 +179,14 @@ func payload(value []byte, opts secrets.WriteOptions) (text *string, binary []by
 // Archive schedules a secret for deletion after the Store's recovery
 // window.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
-	_, err := s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
+	_, err = s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
 		SecretId:             aws.String(name),
 		RecoveryWindowInDays: aws.Int64(s.recoveryWindow),
-	})
+	}, region)
 	if err := mapError(err); err != nil && !errors.Is(err, secrets.ErrArchived) {
 		return fmt.Errorf("archive %s: %w", name, err)
 	}
@@ -192,18 +197,19 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 // restore a secret that isn't scheduled for deletion, so Restore checks
 // first.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
 	id := aws.String(name)
-	secret, err := s.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: id})
+	secret, err := s.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: id}, region)
 	if err != nil {
 		return fmt.Errorf("restore %s: %w", name, mapError(err))
 	}
 	if secret.DeletedDate == nil {
 		return nil
 	}
-	if _, err := s.client.RestoreSecret(ctx, &secretsmanager.RestoreSecretInput{SecretId: id}); err != nil {
+	if _, err := s.client.RestoreSecret(ctx, &secretsmanager.RestoreSecretInput{SecretId: id}, region); err != nil {
 		return fmt.Errorf("restore %s: %w", name, mapError(err))
 	}
 	return nil
@@ -212,13 +218,14 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 // Destroy deletes a secret immediately, without a recovery window, whether
 // or not it's archived.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := validName(name); err != nil {
+	region, err := validateAndSelectRegion(name)
+	if err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
-	_, err := s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
+	_, err = s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
 		SecretId:                   aws.String(name),
 		ForceDeleteWithoutRecovery: aws.Bool(true),
-	})
+	}, region)
 	if err != nil {
 		return fmt.Errorf("destroy %s: %w", name, mapError(err))
 	}
@@ -226,22 +233,36 @@ func (s *Store) Destroy(ctx context.Context, name string) error {
 }
 
 // List returns the secrets whose names start with prefix, including those
-// scheduled for deletion, which are archived.
+// scheduled for deletion, which are archived. An ARN prefix selects a region
+// and filters the caller's results by full ARN, including the account.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
 	input := &secretsmanager.ListSecretsInput{IncludePlannedDeletion: aws.Bool(true)}
-	if prefix != "" {
+	var options []func(*secretsmanager.Options)
+	qualified := strings.HasPrefix(prefix, "arn:")
+	if qualified {
+		m := secretPrefix.FindStringSubmatch(prefix)
+		if m == nil {
+			return nil, fmt.Errorf("list: %w: invalid Secrets Manager ARN prefix %q", secrets.ErrInvalidName, prefix)
+		}
+		// An ARN prefix can extend into the generated suffix, which isn't
+		// part of the name AWS filters on.
+		options = append(options, func(o *secretsmanager.Options) { o.Region = m[2] })
+	} else if prefix != "" {
 		// The name filter matches prefixes case-insensitively, so check
 		// each name below too.
 		input.Filters = []types.Filter{{Key: types.FilterNameStringTypeName, Values: []string{prefix}}}
 	}
 	var entries []secrets.Entry
 	for pages := secretsmanager.NewListSecretsPaginator(s.client, input); pages.HasMorePages(); {
-		page, err := pages.NextPage(ctx)
+		page, err := pages.NextPage(ctx, options...)
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", prefix, err)
 		}
 		for _, secret := range page.SecretList {
 			name := aws.ToString(secret.Name)
+			if qualified {
+				name = aws.ToString(secret.ARN)
+			}
 			if !strings.HasPrefix(name, prefix) {
 				continue
 			}
@@ -256,6 +277,27 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	}
 	slices.SortFunc(entries, func(a, b secrets.Entry) int { return strings.Compare(a.Name, b.Name) })
 	return entries, nil
+}
+
+const secretBase = `^arn:aws(-[a-z0-9-]+)?:secretsmanager:([a-z0-9-]+):[0-9]{12}:secret:`
+
+var secretPrefix = regexp.MustCompile(secretBase + `[a-zA-Z0-9/_+=.@-]{0,519}$`)
+
+// secretARN requires the six-character suffix AWS adds on creation. A
+// partial ARN can be ambiguous when the name itself ends in such a suffix.
+var secretARN = regexp.MustCompile(secretBase + `(.+)-[a-zA-Z0-9]{6}$`)
+
+// validateAndSelectRegion checks a secret name or ARN and returns a request
+// option that uses the ARN's region or leaves the client's default unchanged.
+func validateAndSelectRegion(name string) (func(*secretsmanager.Options), error) {
+	if !strings.HasPrefix(name, "arn:") {
+		return func(*secretsmanager.Options) {}, validName(name)
+	}
+	m := secretARN.FindStringSubmatch(name)
+	if m == nil {
+		return nil, fmt.Errorf("%w: expected a full Secrets Manager ARN, got %q", secrets.ErrInvalidName, name)
+	}
+	return func(o *secretsmanager.Options) { o.Region = m[2] }, validName(m[3])
 }
 
 // validName returns an error matching secrets.ErrInvalidName unless name

@@ -56,6 +56,63 @@ v, err := s.Get(ctx, "/prod/db-password")
 
 Names the provider can't hold are rejected with `secrets.ErrInvalidName`.
 
+### Resource references
+
+Use a plain name for the configured store or a full reference to address a
+specific secret. References can select another account, project or vault,
+including for destructive operations. **Limit access with provider permissions.**
+The store returns the identifier you supplied in `Secret.Name` or
+`SecretInfo.Name`.
+
+| Provider | Unversioned reference | Operations accepting it |
+| --- | --- | --- |
+| AWS Secrets Manager | `arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCd01` | All single-secret operations except `Create`. AWS assigns the suffix. |
+| AWS Parameter Store | `arn:aws:ssm:us-east-1:123456789012:parameter/prod/db` | `Get` and `GetVersion`. Writes require a name. |
+| Google Secret Manager | `projects/my-project/secrets/db` or `projects/my-project/locations/us-east1/secrets/db` | All single-secret operations on the client's global or regional endpoint. |
+| Azure Key Vault | `https://my-vault.vault.azure.net/secrets/db` | All single-secret operations on stores opened with `New`. `NewFromClient` only has the injected client and accepts plain names. |
+
+AWS uses the ARN's region for that operation. Google needs `Config.Project`
+only for plain IDs and plain prefixes; set `Config.Location` for a regional endpoint.
+Azure secret URLs must use HTTPS and a Key Vault host in Azure public, US
+Government or China. OpenBao and Vault continue to use mount-relative paths.
+
+`Get` reads the current version. Pass a version separately to `GetVersion`.
+For configuration strings that include a version, use `SplitReference` in
+`googlesecretmanager`, `awsparameterstore` or `azurekeyvault`:
+
+```go
+name, version, err := googlesecretmanager.SplitReference("projects/my-project/secrets/db/versions/3")
+if err != nil {
+    return secrets.Secret{}, err
+}
+if version == "" {
+    return store.Get(ctx, name)
+}
+return store.GetVersion(ctx, name, version)
+```
+
+Google accepts numbers, aliases and `latest`. Parameter Store accepts numbers
+and labels, such as `/prod/db:stable`. Azure accepts a version ID after the
+secret URL's last slash. The returned `Version` identifies the actual version
+read, even when a label moves. Store methods reject embedded versions rather
+than silently ignoring them.
+
+### Listing by reference
+
+`List(ctx, "prod-")` returns plain names from the configured store. A full
+resource prefix returns matching references you can pass directly to `Get`.
+For example, `List(ctx, "projects/other/secrets/prod-")` can return
+`projects/other/secrets/prod-db`. Use `projects/other/secrets/` to list
+the entire project, or `https://other.vault.azure.net/secrets/` for a vault.
+The same endpoint rules apply as for `Get`.
+
+AWS requires the full ARN through `:secret:` or `:parameter/`, followed by
+an optional prefix. The adapter lists the selected region and matches the
+returned ARNs, including the account and any Secrets Manager suffix. This
+can scan the whole region. An account ID doesn't switch credentials:
+Secrets Manager lists only the caller's account. Parameter Store also checks
+parameters shared with the caller if no owned parameters match.
+
 ### Portable names
 
 To use one name for a secret whichever provider holds it, wrap the store with

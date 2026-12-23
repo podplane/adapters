@@ -5,8 +5,13 @@
 // Package awssecretsmanager provides a secrets.Archiver backed by AWS
 // Secrets Manager, for the "aws-secrets-manager" secrets provider.
 //
-// Names are Secrets Manager names. PortableNames maps a secret named a/b to
-// /a/b, as the Podplane operator names them.
+// Create requires a name. All operations on an existing secret also accept
+// a complete Secrets Manager ARN and use its region for that request.
+// List accepts a plain prefix or an ARN prefix ending at or after secret:.
+// An ARN prefix returns full ARNs in that region, limited to the caller's
+// account and filtered by the supplied prefix.
+// PortableNames maps a secret named a/b to /a/b, as the Podplane operator
+// names them.
 //
 // Text is stored as SecretString and binary values as SecretBinary.
 // Versions are Secrets Manager version IDs.

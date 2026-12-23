@@ -46,7 +46,7 @@ func TestFloci(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { destroy(s, "malformed-version") })
-		for _, v := range []string{"", "0", "-1", "latest", created.Version + "/x"} {
+		for _, v := range []string{"", "0", "-1", "bad.alias", created.Version + "/x"} {
 			if _, err := s.GetVersion(t.Context(), "malformed-version", v); !errors.Is(err, secrets.ErrNotFound) {
 				t.Errorf("GetVersion(%q) returned %v, want ErrNotFound", v, err)
 			}

@@ -41,7 +41,7 @@ func TestFloci(t *testing.T) {
 		}
 	})
 	t.Run("MalformedVersion", func(t *testing.T) {
-		for _, version := range []string{"", "0", "-1", "one", "1:2"} {
+		for _, version := range []string{"", "0", "1:2", "1label", "aws-test", "SSM-x"} {
 			if _, err := s.GetVersion(t.Context(), "anything", version); !errors.Is(err, secrets.ErrNotFound) {
 				t.Errorf("GetVersion(%q) returned %v, want ErrNotFound", version, err)
 			}

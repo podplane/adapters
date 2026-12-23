@@ -19,7 +19,10 @@
 //
 // Each adapter takes its provider's own names, such as /prod/db-password
 // for AWS Secrets Manager or prod_db-password for Google Secret Manager,
-// and rejects names the provider can't hold.
+// and rejects names the provider can't hold. Cloud adapters also accept
+// unversioned resource references where supported. A reference can select
+// another account, project or vault. Use provider permissions to control
+// access. Pass versions separately to GetVersion.
 //
 // To use one name for a secret whichever provider holds it, wrap a Store
 // with WithNameMapping and the adapter's PortableNames. Portable names are one

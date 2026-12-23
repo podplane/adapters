@@ -153,8 +153,10 @@ type Entry struct {
 //
 // Methods return errors matching the package's Err values where their
 // documentation says so, and ErrInvalidName for a name the provider can't
-// hold. Names are the provider's own unless the Store came from
-// WithNameMapping.
+// hold. Unless using WithNameMapping, single-secret operations take native
+// names or, where supported, unversioned resource references. Both Secret
+// and SecretInfo return the identifier as supplied. See each provider for
+// supported references.
 // Other errors wrap the provider's own, so errors.As can still inspect them.
 type Store interface {
 	// Get returns a secret's current version. It returns ErrNotFound if the
@@ -184,7 +186,9 @@ type Store interface {
 	Destroy(ctx context.Context, name string) error
 
 	// List returns the secrets whose names start with prefix, active and
-	// archived, in name order.
+	// archived, in name order. A plain prefix returns plain names from the
+	// configured store. Where supported, a resource prefix returns full
+	// references that can be passed back to Get.
 	List(ctx context.Context, prefix string) ([]Entry, error)
 }
 

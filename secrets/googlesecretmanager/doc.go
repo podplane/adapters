@@ -5,14 +5,25 @@
 // Package googlesecretmanager provides a secrets.Archiver backed by Google
 // Cloud Secret Manager, for the "google-secret-manager" secrets provider.
 //
-// Names are secret IDs in the configured project or location.
+// Single-secret operations accept IDs in Config.Project or resource names
+// in any accessible project: projects/P/secrets/S for global secrets and
+// projects/P/locations/L/secrets/S for regional secrets. The returned Name
+// matches the input. List returns IDs in Config.Project for a plain prefix,
+// or full names for a resource prefix such as projects/P/secrets/prod-.
+// Without a default project, use a resource prefix, even to list all secrets.
+//
+// Use one Store per endpoint. Leave Config.Location empty for global
+// secrets with automatic replication, or set it to L for regional secrets.
+// A resource name for another endpoint is rejected.
+//
+// Store methods take unversioned names. GetVersion accepts a number, an
+// alias or "latest" and returns the resolved version number. SplitReference
+// separates an optional /versions/V suffix from a configuration path.
 // PortableNames maps a secret named a/b to a_b, as the Podplane operator
 // names them, because IDs can't contain "/".
 //
-// Secrets are global with automatic replication, or regional when
-// Config.Location is set. Versions are version numbers. Values can be any
-// bytes, so binary values are stored as given. Writes send a CRC32C
-// checksum, and reads check the one Secret Manager returns.
+// Values can be any bytes, so binary values are stored as given. Writes
+// send a CRC32C checksum, and reads check the one Secret Manager returns.
 //
 // Archive disables every enabled version, and Restore enables only the
 // latest. Destroy only destroys an archived secret, and returns
