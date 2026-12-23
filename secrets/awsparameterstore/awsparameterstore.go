@@ -221,18 +221,35 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	return entries, nil
 }
 
+// Limits on parameter names.
+const (
+	// maxLevels is the deepest a parameter's hierarchy can be.
+	maxLevels = 15
+	// maxNameLength is the most characters a parameter name can have: 1011
+	// for the name and the ARN before it, less the shortest that ARN can
+	// be, "arn:aws:ssm:" and a region, account and "parameter/". Parameter
+	// Store checks the exact limit, which depends on the region.
+	maxNameLength = 1011 - len("arn:aws:ssm:r:000000000000:parameter/")
+)
+
 // validName returns an error matching secrets.ErrInvalidName unless name
-// is a parameter name: letters, digits and "_.-/", starting with "/" if it
-// has one, and not starting with "aws" or "ssm" in any case, which
-// Parameter Store reserves.
+// is a parameter name: up to 15 non-empty levels of letters, digits and
+// "_.-", separated by "/" and starting with one if there's more than one
+// level, and not starting with "aws" or "ssm" in any case, which Parameter
+// Store reserves.
 func validName(name string) error {
-	ok := name != "" && (!strings.Contains(name, "/") || name[0] == '/')
-	for _, c := range []byte(name) {
-		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("_.-/", c) >= 0)
+	path, rooted := strings.CutPrefix(name, "/")
+	levels := strings.Split(path, "/")
+	ok := len(path) <= maxNameLength && len(levels) <= maxLevels && (rooted || len(levels) == 1)
+	for _, level := range levels {
+		ok = ok && level != ""
+		for _, c := range []byte(level) {
+			ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("_.-", c) >= 0)
+		}
 	}
-	first := strings.ToLower(strings.TrimPrefix(name, "/"))
+	first := strings.ToLower(path)
 	if !ok || strings.HasPrefix(first, "aws") || strings.HasPrefix(first, "ssm") {
-		return fmt.Errorf("%w: %q must be letters, digits and \"_.-/\", start with \"/\" if it has one, and not start with \"aws\" or \"ssm\"", secrets.ErrInvalidName, name)
+		return fmt.Errorf("%w: %q must be up to %d levels of letters, digits and \"_.-\", separated by \"/\" and starting with one if there's more than one level, no longer than %d characters, and not starting with \"aws\" or \"ssm\"", secrets.ErrInvalidName, name, maxLevels, maxNameLength)
 	}
 	return nil
 }

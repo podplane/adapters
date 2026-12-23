@@ -6,8 +6,15 @@ package awsparameterstore_test
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
 	"github.com/podplane/adapters/internal/e2e"
 	"github.com/podplane/adapters/secrets"
@@ -50,14 +57,37 @@ func TestPortableNames(t *testing.T) {
 	}
 }
 
-// TestInvalidNames checks names Parameter Store would reject fail before any
-// request, which a Store with no client would make.
-func TestInvalidNames(t *testing.T) {
+// TestNames checks names Parameter Store would reject fail before any
+// request, and that names at its limits reach it.
+func TestNames(t *testing.T) {
 	t.Parallel()
-	s := awsparameterstore.NewFromClient(nil)
-	for _, name := range []string{"", "a/b", "/a b", "/aws/x", "SSM-x", "/a:1"} {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("X-Amzn-ErrorType", "ParameterNotFound")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"__type":"ParameterNotFound","message":"not found"}`)
+	}))
+	t.Cleanup(server.Close)
+	s := awsparameterstore.NewFromClient(ssm.New(ssm.Options{
+		Region:       "us-east-1",
+		BaseEndpoint: aws.String(server.URL),
+		Credentials:  aws.AnonymousCredentials{},
+	}))
+
+	levels := func(n int) string { return strings.Repeat("/l", n) }
+	long := "/" + strings.Repeat("a", 974) // With the shortest ARN, 1011 characters.
+	for _, name := range []string{"", "a/b", "/a b", "/aws/x", "SSM-x", "/a:1", "/a//b", "/a/", "/", levels(16), long + "a"} {
 		if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrInvalidName) {
 			t.Errorf("Get(%q) returned %v, want ErrInvalidName", name, err)
+		}
+	}
+	if requests != 0 {
+		t.Errorf("rejecting invalid names made %d requests, want none", requests)
+	}
+	for _, name := range []string{"plain", "/a.b_c-d", "/x/aws", levels(15), long} {
+		if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrNotFound) {
+			t.Errorf("Get(%q) returned %v, want ErrNotFound from Parameter Store", name, err)
 		}
 	}
 }

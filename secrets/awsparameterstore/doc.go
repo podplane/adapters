@@ -5,8 +5,9 @@
 // Package awsparameterstore provides a secrets.Store backed by AWS Systems
 // Manager Parameter Store, for the "aws-parameter-store" secrets provider.
 //
-// Names are parameter names. PortableNames maps a secret named a/b to /a/b,
-// as the Podplane operator names them.
+// Names are parameter names. Parameter Store treats /a and a as the same
+// parameter. PortableNames maps a secret named a/b to /a/b, as the Podplane
+// operator names them.
 //
 // Secrets are SecureString parameters, encrypted with the account's
 // default key for Parameter Store unless Config.KMSKeyID names another.
