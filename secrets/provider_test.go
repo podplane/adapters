@@ -20,7 +20,7 @@ func TestParseProvider(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"", "aws", "gcp", "aws-s3", "OpenBao"} {
-		if _, err := secrets.ParseProvider(s); err == nil || !strings.Contains(err.Error(), "aws-secrets-manager, aws-parameter-store, google-secret-manager, openbao, vault") {
+		if _, err := secrets.ParseProvider(s); err == nil || !strings.Contains(err.Error(), "aws-secrets-manager, aws-parameter-store, google-secret-manager, azure-key-vault, openbao, vault") {
 			t.Errorf("ParseProvider(%q) returned %v, want an error listing the valid slugs", s, err)
 		}
 	}

@@ -4,7 +4,7 @@
 
 // Package secrets defines the secret store interface that Podplane's
 // secrets provider adapters implement, such as awssecretsmanager,
-// awsparameterstore, googlesecretmanager, openbao and vault.
+// awsparameterstore, googlesecretmanager, azurekeyvault, openbao and vault.
 //
 // A Store holds secrets by name, with the lifecycle the Podplane operator
 // gives them. Create makes a secret and Update adds a version, which

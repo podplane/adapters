@@ -23,6 +23,8 @@ const (
 	// GoogleSecretManager is Google Cloud Secret Manager, through the
 	// googlesecretmanager package.
 	GoogleSecretManager Provider = "google-secret-manager"
+	// AzureKeyVault is Azure Key Vault, through the azurekeyvault package.
+	AzureKeyVault Provider = "azure-key-vault"
 	// OpenBao is OpenBao's KV version 2 secrets engine, through the openbao
 	// package.
 	OpenBao Provider = "openbao"
@@ -33,7 +35,7 @@ const (
 
 // Providers returns every secrets provider.
 func Providers() []Provider {
-	return []Provider{AWSSecretsManager, AWSParameterStore, GoogleSecretManager, OpenBao, Vault}
+	return []Provider{AWSSecretsManager, AWSParameterStore, GoogleSecretManager, AzureKeyVault, OpenBao, Vault}
 }
 
 // ParseProvider returns the secrets provider whose slug is s. It rejects

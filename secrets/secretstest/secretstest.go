@@ -27,6 +27,10 @@ type Options struct {
 	// DestroyArchivedOnly means Destroy returns secrets.ErrActive for a
 	// secret that isn't archived.
 	DestroyArchivedOnly bool
+	// NonAtomicCreate means Create checks the secret doesn't exist, then
+	// writes it, so concurrent creates can all succeed. ConcurrentCreate
+	// then only checks that at least one did.
+	NonAtomicCreate bool
 }
 
 // Run checks s against the secrets.Store contract. Every test uses its own
@@ -176,7 +180,10 @@ func testConcurrentCreate(t *testing.T, s secrets.Store, prefix string, opts Opt
 			t.Errorf("a losing create returned %v, want ErrAlreadyExists", err)
 		}
 	}
-	if wins != 1 {
+	switch {
+	case wins == 0:
+		t.Error("no concurrent create of one secret succeeded, want at least 1")
+	case wins > 1 && !opts.NonAtomicCreate:
 		t.Errorf("%d concurrent creates of one secret succeeded, want exactly 1", wins)
 	}
 }

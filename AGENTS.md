@@ -33,6 +33,7 @@ secrets/openbao/, secrets/vault/  # KV version 2 adapters, in the core module
 secrets/awssecretsmanager/        # Module: AWS Secrets Manager
 secrets/awsparameterstore/        # Module: AWS Systems Manager Parameter Store
 secrets/googlesecretmanager/      # Module: Google Cloud Secret Manager
+secrets/azurekeyvault/            # Module: Azure Key Vault
 coordination/                     # Store interface, errors, FromBucket, Check, key and value limits
 coordination/memory/              # In-memory Store, FromBucket over storage/memory
 coordination/coordinationtest/    # Conformance tests every Store must pass

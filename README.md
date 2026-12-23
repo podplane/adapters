@@ -20,6 +20,7 @@ provider, and every adapter passes the same conformance tests.
 | [Secrets](docs/secrets.md) | `aws-secrets-manager` | `github.com/podplane/adapters/secrets/awssecretsmanager` |
 | | `aws-parameter-store` | `github.com/podplane/adapters/secrets/awsparameterstore` |
 | | `google-secret-manager` | `github.com/podplane/adapters/secrets/googlesecretmanager` |
+| | `azure-key-vault` | `github.com/podplane/adapters/secrets/azurekeyvault` |
 | | `openbao` | `github.com/podplane/adapters/secrets/openbao` |
 | | `vault` | `github.com/podplane/adapters/secrets/vault` |
 | [Coordination](docs/coordination.md) | `aws-dynamodb` | `github.com/podplane/adapters/coordination/awsdynamodb` |
@@ -46,7 +47,8 @@ go get github.com/podplane/adapters github.com/podplane/adapters/storage/awss3
 Create a bucket or store with the adapter's `New`, which configures a client
 from a `Config`, or `NewFromClient`, which takes a client you've configured.
 Credentials come from each provider's usual environment, such as the AWS SDK's
-default chain or Google's Application Default Credentials, never from `Config`.
+default chain, Google's Application Default Credentials, or Azure's default
+credential chain, never from `Config`.
 
 Programs that choose a provider from configuration switch on its slug:
 

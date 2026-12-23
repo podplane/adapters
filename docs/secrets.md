@@ -1,8 +1,8 @@
 # Secrets
 
 A `secrets.Store` holds versioned secrets with the same names and lifecycle on
-AWS Secrets Manager, AWS Parameter Store, Google Secret Manager, OpenBao and
-Vault. For the full API, see the
+AWS Secrets Manager, AWS Parameter Store, Google Secret Manager, Azure Key
+Vault, OpenBao, and Vault. For the full API, see the
 [`secrets` package](https://pkg.go.dev/github.com/podplane/adapters/secrets).
 In tests, use `secrets/memory`.
 
@@ -17,6 +17,7 @@ way the Podplane operator does:
 | --- | --- |
 | AWS Secrets Manager and Parameter Store | `/prod-cluster/payments/api/db-password` |
 | Google Secret Manager | `prod-cluster_payments_api_db-password` |
+| Azure Key Vault | `prod-cluster--payments--api--db-password` |
 
 Invalid names are rejected, never converted.
 
@@ -43,6 +44,6 @@ if err := secrets.Archive(ctx, s, "prod-cluster/payments/api/db-password"); erro
 ## Binary values
 
 Values are UTF-8 text unless written with `WriteOptions{Binary: true}`.
-Parameter Store, OpenBao and Vault only hold text, so they store binary values
+Parameter Store, Azure Key Vault, OpenBao, and Vault only hold text, so they store binary values
 as padded standard base64, and `Get` returns that text, as the Podplane
 operator's CSI mounts do.

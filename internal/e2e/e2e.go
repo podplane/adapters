@@ -28,6 +28,7 @@ import (
 const (
 	flociAWSImage    = "docker.io/floci/floci:2.6.0@sha256:8e4febf54c41f18b68d7970e81143fea68ed5f50c54688fae0f23a122587a7b5"
 	flociGoogleImage = "docker.io/floci/floci-gcp:0.14.0@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760"
+	flociAzureImage  = "docker.io/floci/floci-az:0.18.0@sha256:2fd1b14fb921e5039c81cb4faa1ae6d8c2cb4610c32ac1defc5f3cee8a394cfe"
 )
 
 // Credentials and region Floci's AWS emulator accepts. Any work.
@@ -61,6 +62,15 @@ func FlociAWS(t *testing.T) (endpoint string) {
 func FlociGoogle(t *testing.T) (addr string) {
 	t.Helper()
 	addr = Container(t, flociGoogleImage, 4588)
+	waitHTTP(t, "http://"+addr)
+	return addr
+}
+
+// FlociAzure starts Floci's Azure emulator and returns its address as
+// host:port. It serves Key Vault over HTTP at /devstoreaccount1-keyvault.
+func FlociAzure(t *testing.T) (addr string) {
+	t.Helper()
+	addr = Container(t, flociAzureImage, 4577)
 	waitHTTP(t, "http://"+addr)
 	return addr
 }

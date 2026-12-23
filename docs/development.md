@@ -32,6 +32,7 @@ own Go modules. Use the Make targets, which run in every module.
 | OpenBao | `openbao` and `vault` |
 | Floci AWS emulator | `awssecretsmanager`, `awsparameterstore` and `awsdynamodb` |
 | Floci Google Cloud emulator | `googlecloudstorage`, `googlesecretmanager` and `googlefirestore` |
+| Floci Azure emulator | `azurekeyvault` |
 
 Floci runs in a container, so it needs Docker or Podman.
 
@@ -45,6 +46,7 @@ variable is set, and uses the provider's usual credentials:
 | `ADAPTERS_E2E_AWS_SECRETS_MANAGER=1` | `awssecretsmanager` in the default account and region |
 | `ADAPTERS_E2E_AWS_PARAMETER_STORE=1` | `awsparameterstore` in the default account and region |
 | `ADAPTERS_E2E_GOOGLE_PROJECT` | `googlesecretmanager` in that project |
+| `ADAPTERS_E2E_AZURE_VAULT_URL` | `azurekeyvault` against that vault, which mustn't have purge protection |
 | `ADAPTERS_E2E_AWS_DYNAMODB_TABLE` | `awsdynamodb` against that table |
 | `ADAPTERS_E2E_GOOGLE_FIRESTORE_PROJECT` | `googlefirestore` in that project's default database |
 

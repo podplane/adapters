@@ -27,6 +27,7 @@ updates:
       - /coordination/googlefirestore
       - /secrets/awsparameterstore
       - /secrets/awssecretsmanager
+      - /secrets/azurekeyvault
       - /secrets/googlesecretmanager
       - /storage/awss3
       - /storage/googlecloudstorage
