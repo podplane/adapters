@@ -124,7 +124,7 @@ func (m *metadata) archived(version string) bool {
 
 // Get returns a secret's current version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	return s.read(ctx, name, "")
@@ -132,7 +132,7 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 
 // GetVersion returns one version of a secret.
 func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if n, err := strconv.Atoi(version); err != nil || n < 1 {
@@ -168,7 +168,7 @@ func (s *Store) read(ctx context.Context, name, version string) (secrets.Secret,
 
 // Create creates a secret. Binary values are stored as base64.
 func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	// Check-and-set version 0 writes only if the secret has no versions.
@@ -188,7 +188,7 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 // Update writes an existing secret's new version. Binary values are stored
 // as base64.
 func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	m, err := s.current(ctx, name)
@@ -235,7 +235,7 @@ func (s *Store) write(ctx context.Context, name string, value []byte, opts secre
 
 // Archive soft-deletes a secret's current version.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
 	if _, err := s.existing(ctx, name); err != nil {
@@ -249,7 +249,7 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 
 // Restore undeletes a secret's current version.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
 	m, err := s.existing(ctx, name)
@@ -268,7 +268,7 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 
 // Destroy deletes a secret's metadata and all its versions.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validPath(name); err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
 	if _, err := s.metadata(ctx, name); err != nil {
@@ -368,7 +368,7 @@ func (s *Store) list(ctx context.Context, dir, base string, names *[]string) err
 			if err := s.list(ctx, dir+key, "", names); err != nil {
 				return err
 			}
-		case secrets.ValidateName(dir+key) == nil:
+		default:
 			*names = append(*names, dir+key)
 		}
 	}
@@ -440,6 +440,17 @@ func (s *Store) do(ctx context.Context, method, api, name string, query url.Valu
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("decoding response: %w", err)
+	}
+	return nil
+}
+
+// validPath returns an error matching secrets.ErrInvalidName unless name is
+// a KV path: segments separated by "/", none of them empty, "." or "..".
+func validPath(name string) error {
+	for segment := range strings.SplitSeq(name, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("%w: %q must be a path of segments separated by \"/\", none of them empty, \".\" or \"..\"", secrets.ErrInvalidName, name)
+		}
 	}
 	return nil
 }

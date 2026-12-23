@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
 	"testing"
 
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
@@ -40,8 +39,7 @@ func TestFloci(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	s := googlesecretmanager.NewFromClient(client, googlesecretmanager.Config{Project: e2e.GoogleProject})
-	secretstest.Run(t, s, secretstest.Options{DestroyArchivedOnly: true})
-	t.Run("BackendNames", func(t *testing.T) { testBackendNames(t, s, client) })
+	secretstest.Run(t, s, googlesecretmanager.PortableNames, secretstest.Options{DestroyArchivedOnly: true})
 	t.Run("MalformedVersion", func(t *testing.T) {
 		created, err := s.Create(t.Context(), "malformed-version", []byte("x"), secrets.WriteOptions{})
 		if err != nil {
@@ -74,35 +72,12 @@ func addEtags(ctx context.Context, method string, req, reply any, cc *grpc.Clien
 	return nil
 }
 
-// testBackendNames checks secrets get the IDs the Podplane operator gives
-// them, and that List skips secrets whose IDs aren't valid names.
-func testBackendNames(t *testing.T, s *googlesecretmanager.Store, client *secretmanager.Client) {
-	const name = "backend-names/platform/binding/api-key"
-	if _, err := s.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { destroy(s, name) })
-	secretName := "projects/" + e2e.GoogleProject + "/secrets/"
-	resp, err := client.AccessSecretVersion(t.Context(), &secretmanagerpb.AccessSecretVersionRequest{Name: secretName + "backend-names_platform_binding_api-key/versions/latest"})
-	if err != nil || string(resp.GetPayload().GetData()) != "v" {
-		t.Errorf("reading backend-names_platform_binding_api-key directly returned %v, want the value Create wrote", err)
-	}
-
-	const foreign = "backend-names_Other-Tool"
-	_, err = client.CreateSecret(t.Context(), &secretmanagerpb.CreateSecretRequest{
-		Parent:   "projects/" + e2e.GoogleProject,
-		SecretId: foreign,
-		Secret:   &secretmanagerpb.Secret{Replication: &secretmanagerpb.Replication{Replication: &secretmanagerpb.Replication_Automatic_{Automatic: &secretmanagerpb.Replication_Automatic{}}}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_ = client.DeleteSecret(context.Background(), &secretmanagerpb.DeleteSecretRequest{Name: secretName + foreign})
-	})
-	want := []secrets.Entry{{Name: name, Status: secrets.StatusActive}}
-	if got, err := s.List(t.Context(), "backend-names/"); err != nil || !slices.Equal(got, want) {
-		t.Errorf("List returned %v, %v, want only %q", got, err, name)
+// TestPortableNames checks secret names map to the secret IDs the Podplane
+// operator gives them.
+func TestPortableNames(t *testing.T) {
+	t.Parallel()
+	if got, err := googlesecretmanager.PortableNames.ProviderName("prod/payments/api-key"); err != nil || got != "prod_payments_api-key" {
+		t.Errorf("ProviderName returned %q, %v, want prod_payments_api-key", got, err)
 	}
 }
 
@@ -127,7 +102,7 @@ func TestGoogle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	secretstest.Run(t, s, secretstest.Options{DestroyArchivedOnly: true})
+	secretstest.Run(t, s, googlesecretmanager.PortableNames, secretstest.Options{DestroyArchivedOnly: true})
 }
 
 // TestNewRequiresProject checks New rejects a Config without a project.

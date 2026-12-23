@@ -5,16 +5,9 @@
 package awsparameterstore_test
 
 import (
-	"context"
 	"errors"
 	"os"
-	"slices"
 	"testing"
-
-	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/aws/aws-sdk-go-v2/service/ssm"
-	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
 
 	"github.com/podplane/adapters/internal/e2e"
 	"github.com/podplane/adapters/secrets"
@@ -31,7 +24,7 @@ func TestFloci(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secretstest.Run(t, s, secretstest.Options{Base64Binary: true})
+	secretstest.Run(t, s, awsparameterstore.PortableNames, secretstest.Options{Base64Binary: true})
 	t.Run("EmptyValue", func(t *testing.T) {
 		for _, opts := range []secrets.WriteOptions{{}, {Binary: true}} {
 			if _, err := s.Create(t.Context(), "empty", nil, opts); !errors.Is(err, secrets.ErrInvalidValue) {
@@ -46,40 +39,26 @@ func TestFloci(t *testing.T) {
 			}
 		}
 	})
-	t.Run("BackendNames", func(t *testing.T) {
-		cfg, err := config.LoadDefaultConfig(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		client := ssm.NewFromConfig(cfg, func(o *ssm.Options) { o.BaseEndpoint = aws.String(endpoint) })
-		testBackendNames(t, s, client)
-	})
 }
 
-// testBackendNames checks secrets get the parameter names the Podplane
-// operator gives them, and that List skips parameters whose names aren't
-// valid.
-func testBackendNames(t *testing.T, s *awsparameterstore.Store, client *ssm.Client) {
-	const name = "backend-names/platform/binding/api-key"
-	if _, err := s.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); err != nil {
-		t.Fatal(err)
+// TestPortableNames checks secret names map to the parameter names the
+// Podplane operator gives them, which Parameter Store accepts.
+func TestPortableNames(t *testing.T) {
+	t.Parallel()
+	if got, err := awsparameterstore.PortableNames.ProviderName("prod/payments/api-key"); err != nil || got != "/prod/payments/api-key" {
+		t.Errorf("ProviderName returned %q, %v, want /prod/payments/api-key", got, err)
 	}
-	t.Cleanup(func() { _ = s.Destroy(context.Background(), name) })
-	out, err := client.GetParameter(t.Context(), &ssm.GetParameterInput{Name: aws.String("/" + name), WithDecryption: aws.Bool(true)})
-	if err != nil || aws.ToString(out.Parameter.Value) != "v" {
-		t.Errorf("reading /%s directly returned %v, want the value Create wrote", name, err)
-	}
+}
 
-	const foreign = "/backend-names/Other_Tool"
-	if _, err := client.PutParameter(t.Context(), &ssm.PutParameterInput{Name: aws.String(foreign), Value: aws.String("x"), Type: types.ParameterTypeString}); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = client.DeleteParameter(context.Background(), &ssm.DeleteParameterInput{Name: aws.String(foreign)})
-	})
-	want := []secrets.Entry{{Name: name, Status: secrets.StatusActive}}
-	if got, err := s.List(t.Context(), "backend-names/"); err != nil || !slices.Equal(got, want) {
-		t.Errorf("List returned %v, %v, want only %q", got, err, name)
+// TestInvalidNames checks names Parameter Store would reject fail before any
+// request, which a Store with no client would make.
+func TestInvalidNames(t *testing.T) {
+	t.Parallel()
+	s := awsparameterstore.NewFromClient(nil)
+	for _, name := range []string{"", "a/b", "/a b", "/aws/x", "SSM-x", "/a:1"} {
+		if _, err := s.Get(t.Context(), name); !errors.Is(err, secrets.ErrInvalidName) {
+			t.Errorf("Get(%q) returned %v, want ErrInvalidName", name, err)
+		}
 	}
 }
 
@@ -95,5 +74,5 @@ func TestAWS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secretstest.Run(t, s, secretstest.Options{Base64Binary: true})
+	secretstest.Run(t, s, awsparameterstore.PortableNames, secretstest.Options{Base64Binary: true})
 }

@@ -40,6 +40,12 @@ type Store struct {
 
 var _ secrets.Archiver = (*Store)(nil)
 
+// PortableNames maps secret names to Key Vault names with each "/" as "--",
+// so a/b is a--b. Secret names never have two hyphens in a row, so Key Vault
+// names map back unambiguously. Names longer than Key Vault's 127
+// characters once mapped are invalid.
+var PortableNames = secrets.NameMapping{Separator: "--", MaxLength: maxNameLength}
+
 // New returns a Store for cfg, with a client configured from it.
 func New(_ context.Context, cfg Config) (*Store, error) {
 	if cfg.VaultURL == "" {
@@ -63,11 +69,10 @@ func NewFromClient(client *azsecrets.Client) *Store {
 
 // Get returns a secret's current version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	secret, err := s.get(ctx, name, id, "")
+	secret, err := s.get(ctx, name, "")
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, err)
 	}
@@ -76,8 +81,7 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 
 // GetVersion returns one version of a secret.
 func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if !validVersion(version) {
@@ -85,7 +89,7 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 		// treat a version with a "/" as a longer path.
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	secret, err := s.get(ctx, name, id, version)
+	secret, err := s.get(ctx, name, version)
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, err)
 	}
@@ -94,10 +98,10 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 
 // get reads a secret at version, or its current version if version is
 // empty.
-func (s *Store) get(ctx context.Context, name, id, version string) (secrets.Secret, error) {
-	resp, err := s.client.GetSecret(ctx, id, version, nil)
+func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, error) {
+	resp, err := s.client.GetSecret(ctx, name, version, nil)
 	if err != nil {
-		return secrets.Secret{}, s.mapError(ctx, id, err)
+		return secrets.Secret{}, s.mapError(ctx, name, err)
 	}
 	var value []byte
 	if resp.Value != nil {
@@ -111,24 +115,23 @@ func (s *Store) get(ctx context.Context, name, id, version string) (secrets.Secr
 // exists, so Create checks it doesn't first. Concurrent creates can all
 // succeed, and the last one's value is current.
 func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	text, err := payload(value, opts)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, err)
 	}
-	_, err = s.client.GetSecret(ctx, id, "", nil)
+	_, err = s.client.GetSecret(ctx, name, "", nil)
 	if err == nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, secrets.ErrAlreadyExists)
 	}
 	// Key Vault refuses to write a deleted secret, but Floci doesn't, so
 	// check for one here too.
-	if err := s.mapError(ctx, id, err); !errors.Is(err, secrets.ErrNotFound) {
+	if err := s.mapError(ctx, name, err); !errors.Is(err, secrets.ErrNotFound) {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, err)
 	}
-	info, err := s.set(ctx, name, id, text)
+	info, err := s.set(ctx, name, text)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, err)
 	}
@@ -139,18 +142,17 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 // missing secret, so Update checks it exists first. A secret destroyed
 // between the two requests is created again.
 func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	text, err := payload(value, opts)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, err)
 	}
-	if _, err := s.client.GetSecret(ctx, id, "", nil); err != nil {
-		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, s.mapError(ctx, id, err))
+	if _, err := s.client.GetSecret(ctx, name, "", nil); err != nil {
+		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, s.mapError(ctx, name, err))
 	}
-	info, err := s.set(ctx, name, id, text)
+	info, err := s.set(ctx, name, text)
 	if err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, err)
 	}
@@ -160,18 +162,18 @@ func (s *Store) Update(ctx context.Context, name string, value []byte, opts secr
 // set writes text as a secret's new version. Key Vault refuses to write a
 // secret it's still deleting or purging, which takes a few seconds, so set
 // retries until it can.
-func (s *Store) set(ctx context.Context, name, id, text string) (secrets.SecretInfo, error) {
+func (s *Store) set(ctx context.Context, name, text string) (secrets.SecretInfo, error) {
 	var resp azsecrets.SetSecretResponse
 	err := poll(ctx, func(ctx context.Context) (bool, error) {
 		var err error
-		resp, err = s.client.SetSecret(ctx, id, azsecrets.SetSecretParameters{Value: &text}, nil)
+		resp, err = s.client.SetSecret(ctx, name, azsecrets.SetSecretParameters{Value: &text}, nil)
 		if status, inner := responseError(err); status == http.StatusConflict && inner == objectIsBeingDeleted {
 			return false, nil
 		}
 		return true, err
 	})
 	if err != nil {
-		return secrets.SecretInfo{}, s.mapError(ctx, id, err)
+		return secrets.SecretInfo{}, s.mapError(ctx, name, err)
 	}
 	_, version := parseID(resp.ID)
 	return secrets.SecretInfo{Name: name, Version: version}, nil
@@ -192,17 +194,16 @@ func payload(value []byte, opts secrets.WriteOptions) (string, error) {
 // Archive deletes a secret, which Key Vault keeps for the vault's retention
 // period, and waits until the delete has finished.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
-	if _, err := s.client.DeleteSecret(ctx, id, nil); err != nil {
-		if err := s.mapError(ctx, id, err); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.client.DeleteSecret(ctx, name, nil); err != nil {
+		if err := s.mapError(ctx, name, err); !errors.Is(err, secrets.ErrArchived) {
 			return fmt.Errorf("archive %s: %w", name, err)
 		}
 		return nil
 	}
-	if err := s.waitArchived(ctx, id, true); err != nil {
+	if err := s.waitArchived(ctx, name, true); err != nil {
 		return fmt.Errorf("archive %s: %w", name, err)
 	}
 	return nil
@@ -211,22 +212,21 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 // Restore recovers a deleted secret and waits until it can be read.
 // Restoring an active secret succeeds.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
-	if _, err := s.client.RecoverDeletedSecret(ctx, id, nil); err != nil {
+	if _, err := s.client.RecoverDeletedSecret(ctx, name, nil); err != nil {
 		if status, _ := responseError(err); status != http.StatusNotFound {
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
 		// Not archived, so succeed if it's active.
-		if _, err := s.client.GetSecret(ctx, id, "", nil); err != nil {
-			return fmt.Errorf("restore %s: %w", name, s.mapError(ctx, id, err))
+		if _, err := s.client.GetSecret(ctx, name, "", nil); err != nil {
+			return fmt.Errorf("restore %s: %w", name, s.mapError(ctx, name, err))
 		}
 		return nil
 	}
-	err = poll(ctx, func(ctx context.Context) (bool, error) {
-		_, err := s.client.GetSecret(ctx, id, "", nil)
+	err := poll(ctx, func(ctx context.Context) (bool, error) {
+		_, err := s.client.GetSecret(ctx, name, "", nil)
 		if status, _ := responseError(err); status == http.StatusNotFound {
 			return false, nil
 		}
@@ -241,26 +241,25 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 // Destroy deletes a secret if it's active, then purges it. It fails if the
 // vault has purge protection.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	id, err := secretID(name)
-	if err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
-	_, err = s.client.DeleteSecret(ctx, id, nil)
+	_, err := s.client.DeleteSecret(ctx, name, nil)
 	if status, _ := responseError(err); err != nil && status != http.StatusNotFound {
 		return fmt.Errorf("destroy %s: %w", name, err)
 	}
 	if err == nil {
-		if err := s.waitArchived(ctx, id, true); err != nil {
+		if err := s.waitArchived(ctx, name, true); err != nil {
 			return fmt.Errorf("destroy %s: %w", name, err)
 		}
 	}
-	if _, err := s.client.PurgeDeletedSecret(ctx, id, nil); err != nil {
+	if _, err := s.client.PurgeDeletedSecret(ctx, name, nil); err != nil {
 		if status, _ := responseError(err); status == http.StatusNotFound {
 			return fmt.Errorf("destroy %s: %w: %w", name, secrets.ErrNotFound, err)
 		}
 		return fmt.Errorf("destroy %s: %w", name, err)
 	}
-	if err := s.waitArchived(ctx, id, false); err != nil {
+	if err := s.waitArchived(ctx, name, false); err != nil {
 		return fmt.Errorf("destroy %s: %w", name, err)
 	}
 	return nil
@@ -289,11 +288,10 @@ func (s *Store) archived(ctx context.Context, id string) (bool, error) {
 // every secret in the vault. It skips secrets that back certificates.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
 	var entries []secrets.Entry
-	// entry adds a listed secret to entries if it has a name with prefix.
+	// entry adds a listed secret to entries if its name starts with prefix.
 	entry := func(id *azsecrets.ID, managed *bool, e secrets.Entry) {
-		vaultID, _ := parseID(id)
-		name, ok := nameOf(vaultID)
-		if ok && strings.HasPrefix(name, prefix) && (managed == nil || !*managed) {
+		name, _ := parseID(id)
+		if name != "" && strings.HasPrefix(name, prefix) && (managed == nil || !*managed) {
 			e.Name = name
 			entries = append(entries, e)
 		}
@@ -324,28 +322,20 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	return entries, nil
 }
 
-// maxIDLength is the most characters a Key Vault secret name can have.
-const maxIDLength = 127
+// maxNameLength is the most characters a Key Vault secret name can have.
+const maxNameLength = 127
 
-// secretID returns the Key Vault name for a secret, with each "/" as "--".
-// That can't be confused with a hyphen in a segment, which ValidateName
-// never allows two of in a row.
-func secretID(name string) (string, error) {
-	if err := secrets.ValidateName(name); err != nil {
-		return "", err
+// validName returns an error matching secrets.ErrInvalidName unless name
+// is a Key Vault name: 1 to 127 letters, digits and hyphens.
+func validName(name string) error {
+	ok := name != "" && len(name) <= maxNameLength
+	for _, c := range []byte(name) {
+		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '-')
 	}
-	id := strings.ReplaceAll(name, "/", "--")
-	if len(id) > maxIDLength {
-		return "", fmt.Errorf("%w: %q is longer than Key Vault's %d characters once each \"/\" is \"--\"", secrets.ErrInvalidName, name, maxIDLength)
+	if !ok {
+		return fmt.Errorf("%w: %q must be 1 to %d letters, digits and hyphens", secrets.ErrInvalidName, name, maxNameLength)
 	}
-	return id, nil
-}
-
-// nameOf returns the secret name for a Key Vault name, if it has one.
-func nameOf(id string) (string, bool) {
-	name := strings.ReplaceAll(id, "--", "/")
-	mapped, err := secretID(name)
-	return name, err == nil && mapped == id
+	return nil
 }
 
 // parseID returns the name and version in a Key Vault secret URL, such as

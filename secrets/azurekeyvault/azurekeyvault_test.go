@@ -25,14 +25,14 @@ func TestArchiveWaits(t *testing.T) {
 	t.Parallel()
 	_, client := newFakeVault(t, lag)
 	s := azurekeyvault.NewFromClient(client)
-	mustCreate(t, s, "app/key", "v")
-	if err := s.Archive(t.Context(), "app/key"); err != nil {
+	mustCreate(t, s, "app-key", "v")
+	if err := s.Archive(t.Context(), "app-key"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Get(t.Context(), "app/key"); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.Get(t.Context(), "app-key"); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Get right after Archive returned %v, want ErrArchived", err)
 	}
-	if err := s.Archive(t.Context(), "app/key"); err != nil {
+	if err := s.Archive(t.Context(), "app-key"); err != nil {
 		t.Errorf("archiving an archived secret returned %v, want nil", err)
 	}
 }
@@ -43,14 +43,14 @@ func TestRestoreWaits(t *testing.T) {
 	t.Parallel()
 	_, client := newFakeVault(t, lag)
 	s := azurekeyvault.NewFromClient(client)
-	mustCreate(t, s, "app/key", "v")
-	if err := s.Archive(t.Context(), "app/key"); err != nil {
+	mustCreate(t, s, "app-key", "v")
+	if err := s.Archive(t.Context(), "app-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Restore(t.Context(), "app/key"); err != nil {
+	if err := s.Restore(t.Context(), "app-key"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Get(t.Context(), "app/key"); err != nil || string(got.Value) != "v" {
+	if got, err := s.Get(t.Context(), "app-key"); err != nil || string(got.Value) != "v" {
 		t.Errorf("Get right after Restore returned %q, %v, want %q", got.Value, err, "v")
 	}
 }
@@ -61,21 +61,21 @@ func TestCreateAfterDestroy(t *testing.T) {
 	t.Parallel()
 	f, client := newFakeVault(t, lag)
 	s := azurekeyvault.NewFromClient(client)
-	mustCreate(t, s, "app/key", "old")
-	if err := s.Destroy(t.Context(), "app/key"); err != nil {
+	mustCreate(t, s, "app-key", "old")
+	if err := s.Destroy(t.Context(), "app-key"); err != nil {
 		t.Fatal(err)
 	}
-	mustCreate(t, s, "app/key", "new")
-	if got, err := s.Get(t.Context(), "app/key"); err != nil || string(got.Value) != "new" {
+	mustCreate(t, s, "app-key", "new")
+	if got, err := s.Get(t.Context(), "app-key"); err != nil || string(got.Value) != "new" {
 		t.Errorf("Get after creating it again returned %q, %v, want %q", got.Value, err, "new")
 	}
 	if f.locked(func() bool { return f.conflicts == 0 }) {
 		t.Error("Key Vault never refused a write while purging, so the test didn't check Create retries")
 	}
-	if err := s.Destroy(t.Context(), "app/key"); err != nil {
+	if err := s.Destroy(t.Context(), "app-key"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Destroy(t.Context(), "app/key"); !errors.Is(err, secrets.ErrNotFound) {
+	if err := s.Destroy(t.Context(), "app-key"); !errors.Is(err, secrets.ErrNotFound) {
 		t.Errorf("destroying a destroyed secret returned %v, want ErrNotFound", err)
 	}
 }
@@ -89,44 +89,57 @@ func TestCreateArchivedRace(t *testing.T) {
 	f.beforeSet = func(f *fakeVault, name string) {
 		f.deleted[name] = []fakeVersion{{id: strings.Repeat("0", 32), value: "theirs"}}
 	}
-	if _, err := s.Create(t.Context(), "app/key", []byte("ours"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrArchived) {
+	if _, err := s.Create(t.Context(), "app-key", []byte("ours"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrArchived) {
 		t.Errorf("Create returned %v, want ErrArchived", err)
 	}
 }
 
-// TestNames checks names map to Key Vault names with "--" for "/", that
-// names too long for Key Vault are rejected before any request, and that
-// List skips Key Vault names that aren't secret names.
+// TestNames checks the Store takes Key Vault names, rejecting invalid ones
+// before any request, and that List returns every Key Vault name except
+// those of secrets that back certificates.
 func TestNames(t *testing.T) {
 	t.Parallel()
 	f, client := newFakeVault(t, 0)
 	s := azurekeyvault.NewFromClient(client)
-	mustCreate(t, s, "prod/payments/db-password", "v")
-	if !f.locked(func() bool { _, ok := f.active["prod--payments--db-password"]; return ok }) {
-		t.Error("Key Vault has no secret named prod--payments--db-password")
-	}
-
-	// 63 + 2 + 62 characters fits Key Vault's 127; one more doesn't.
-	fits := strings.Repeat("a", 63) + "/" + strings.Repeat("b", 62)
+	fits := strings.Repeat("a", 127)
 	mustCreate(t, s, fits, "v")
 	before := f.requestCount()
-	if _, err := s.Create(t.Context(), fits+"b", []byte("v"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidName) {
-		t.Errorf("creating a 128-character Key Vault name returned %v, want ErrInvalidName", err)
+	for _, name := range []string{"", fits + "a", "under_score", "a/b", "dot.name"} {
+		if _, err := s.Create(t.Context(), name, []byte("v"), secrets.WriteOptions{}); !errors.Is(err, secrets.ErrInvalidName) {
+			t.Errorf("Create(%q) returned %v, want ErrInvalidName", name, err)
+		}
 	}
 	if n := f.requestCount() - before; n != 0 {
-		t.Errorf("rejecting a long name made %d requests, want none", n)
+		t.Errorf("rejecting invalid names made %d requests, want none", n)
 	}
 
 	f.locked(func() bool {
-		for _, foreign := range []string{"Other-Tool", "a---b", "a--", "--a", "certificate"} {
-			f.active[foreign] = []fakeVersion{{id: strings.Repeat("0", 32)}}
+		for _, other := range []string{"Other-Tool", "a---b", "certificate"} {
+			f.active[other] = []fakeVersion{{id: strings.Repeat("0", 32)}}
 		}
 		f.managed["certificate"] = true
 		return true
 	})
 	got, err := s.List(t.Context(), "")
-	if want := []string{fits, "prod/payments/db-password"}; err != nil || !slices.Equal(names(got), want) {
-		t.Errorf("List returned %v, %v, want only %q", got, err, want)
+	if want := []string{"Other-Tool", "a---b", fits}; err != nil || !slices.Equal(names(got), want) {
+		t.Errorf("List returned %v, %v, want %q", got, err, want)
+	}
+}
+
+// TestPortableNames checks secret names map to Key Vault names with "--"
+// for "/", and that names too long for Key Vault once mapped are invalid.
+func TestPortableNames(t *testing.T) {
+	t.Parallel()
+	if got, err := azurekeyvault.PortableNames.ProviderName("prod/payments/db-password"); err != nil || got != "prod--payments--db-password" {
+		t.Errorf("ProviderName returned %q, %v, want prod--payments--db-password", got, err)
+	}
+	// 63 + 2 + 62 characters fits Key Vault's 127; one more doesn't.
+	fits := strings.Repeat("a", 63) + "/" + strings.Repeat("b", 62)
+	if _, err := azurekeyvault.PortableNames.ProviderName(fits); err != nil {
+		t.Errorf("ProviderName of a name that maps to 127 characters returned %v", err)
+	}
+	if _, err := azurekeyvault.PortableNames.ProviderName(fits + "b"); !errors.Is(err, secrets.ErrInvalidName) {
+		t.Errorf("ProviderName of a name that maps to 128 characters returned %v, want ErrInvalidName", err)
 	}
 }
 
@@ -136,10 +149,10 @@ func TestGetVersionMalformed(t *testing.T) {
 	t.Parallel()
 	f, client := newFakeVault(t, 0)
 	s := azurekeyvault.NewFromClient(client)
-	mustCreate(t, s, "app/key", "v")
+	mustCreate(t, s, "app-key", "v")
 	before := f.requestCount()
 	for _, version := range []string{"", "1", strings.Repeat("A", 32), strings.Repeat("0", 31) + "/"} {
-		if _, err := s.GetVersion(t.Context(), "app/key", version); !errors.Is(err, secrets.ErrNotFound) {
+		if _, err := s.GetVersion(t.Context(), "app-key", version); !errors.Is(err, secrets.ErrNotFound) {
 			t.Errorf("GetVersion(%q) returned %v, want ErrNotFound", version, err)
 		}
 	}

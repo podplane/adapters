@@ -5,7 +5,8 @@
 // Package awssecretsmanager provides a secrets.Archiver backed by AWS
 // Secrets Manager, for the "aws-secrets-manager" secrets provider.
 //
-// A secret named a/b is the Secrets Manager secret /a/b.
+// Names are Secrets Manager names. PortableNames maps a secret named a/b to
+// /a/b, as the Podplane operator names them.
 //
 // Text is stored as SecretString and binary values as SecretBinary.
 // Versions are Secrets Manager version IDs.

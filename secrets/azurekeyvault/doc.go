@@ -5,11 +5,11 @@
 // Package azurekeyvault provides a secrets.Archiver backed by Azure Key
 // Vault, for the "azure-key-vault" secrets provider.
 //
-// A secret named a/b is the Key Vault secret a--b, because names can't
-// contain "/". Key Vault names have at most 127 characters, so longer
-// names are rejected with secrets.ErrInvalidName. Key Vault ignores case
-// in names, so a secret another tool named A--B blocks creating a/b, though
-// List skips it.
+// Names are Key Vault names. PortableNames maps a secret named a/b to a--b,
+// because Key Vault names can't contain "/", and rejects names longer than
+// Key Vault's 127 characters once mapped. Key Vault ignores case in names,
+// so a secret another tool named A--B blocks creating a/b, though the
+// mapped store's List skips it.
 //
 // Key Vault only holds text, so binary values are stored as padded standard
 // base64, which Get returns as is. Versions are Key Vault version IDs.

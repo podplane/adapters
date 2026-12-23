@@ -41,6 +41,9 @@ type Store struct {
 
 var _ secrets.Archiver = (*Store)(nil)
 
+// PortableNames maps secret names to KV paths, which are the same.
+var PortableNames = secrets.NameMapping{Separator: "/"}
+
 // New returns a Store for cfg.
 func New(cfg Config) (*Store, error) {
 	s, err := vaultkvv2.New(vaultkvv2.Config{

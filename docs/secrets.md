@@ -8,10 +8,30 @@ In tests, use `secrets/memory`.
 
 ## Names
 
-Secret names are the same on every provider: paths of lowercase segments, such
-as `prod-cluster/payments/api/db-password`, following the rules in
-`secrets.ValidateName`. Each adapter maps them to its provider's form, the same
-way the Podplane operator does:
+Each adapter takes its provider's own names and passes them through unchanged,
+so an existing secret can be read by the name the provider shows:
+
+```go
+s, err := awssecretsmanager.New(ctx, awssecretsmanager.Config{})
+v, err := s.Get(ctx, "/prod/db-password")
+```
+
+Names the provider can't hold are rejected with `secrets.ErrInvalidName`.
+
+### Portable names
+
+To use one name for a secret whichever provider holds it, wrap the store with
+`secrets.WithNameMapping` and the adapter's `PortableNames`:
+
+```go
+store := secrets.WithNameMapping(s, awssecretsmanager.PortableNames)
+v, err := store.Get(ctx, "prod/db-password") // reads /prod/db-password
+```
+
+Portable names are paths of lowercase segments, such as
+`prod-cluster/payments/api/db-password`, following the rules in
+`secrets.ValidateName`. `PortableNames` maps them to the provider's form, the
+same way the Podplane operator does:
 
 | Provider | Stored as |
 | --- | --- |
@@ -19,7 +39,10 @@ way the Podplane operator does:
 | Google Secret Manager | `prod-cluster_payments_api_db-password` |
 | Azure Key Vault | `prod-cluster--payments--api--db-password` |
 
-Invalid names are rejected, never converted.
+The wrapped store rejects invalid names, never converting them, and its `List`
+skips provider names that don't map back, such as secrets other tools created.
+It can archive whenever the store it wraps can. For other naming schemes, such
+as a prefix per tenant, implement `secrets.NameMapper`.
 
 ## Lifecycle
 

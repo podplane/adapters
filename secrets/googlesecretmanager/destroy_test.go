@@ -126,7 +126,7 @@ func TestDestroyEtags(t *testing.T) {
 		},
 	}
 	s := newFakeStore(t, f, googlesecretmanager.Config{Project: "project"})
-	if err := s.Destroy(t.Context(), "app/key"); err != nil {
+	if err := s.Destroy(t.Context(), "app_key"); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
 	f.mu.Lock()
@@ -215,7 +215,7 @@ func TestDestroyRefuses(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newFakeStore(t, tc.f, googlesecretmanager.Config{Project: "project"})
-			err := s.Destroy(t.Context(), "app/key")
+			err := s.Destroy(t.Context(), "app_key")
 			switch {
 			case err == nil:
 				t.Fatal("Destroy succeeded, want an error")

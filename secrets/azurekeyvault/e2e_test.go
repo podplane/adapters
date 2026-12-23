@@ -37,7 +37,7 @@ func TestFloci(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := azurekeyvault.NewFromClient(client)
-	secretstest.Run(t, s, options)
+	secretstest.Run(t, s, azurekeyvault.PortableNames, options)
 	t.Run("RestoreUntil", func(t *testing.T) { testRestoreUntil(t, s) })
 }
 
@@ -54,13 +54,13 @@ func (plainHTTP) Do(req *http.Request) (*http.Response, error) {
 // testRestoreUntil checks List reports when an archived secret will be
 // purged.
 func testRestoreUntil(t *testing.T, s *azurekeyvault.Store) {
-	const name = "restore-until/secret"
+	const name = "restore-until-secret"
 	mustCreate(t, s, name, "v")
 	t.Cleanup(func() { _ = s.Destroy(context.Background(), name) })
 	if err := s.Archive(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.List(t.Context(), "restore-until/")
+	got, err := s.List(t.Context(), "restore-until-")
 	if err != nil || len(got) != 1 || got[0].Status != secrets.StatusArchived || got[0].RestoreUntil.IsZero() {
 		t.Fatalf("List returned %v, %v, want %s archived with a restore deadline", got, err, name)
 	}
@@ -79,7 +79,7 @@ func TestAzure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secretstest.Run(t, s, options)
+	secretstest.Run(t, s, azurekeyvault.PortableNames, options)
 }
 
 // TestNewRequiresVaultURL checks New refuses a Config without a vault URL.

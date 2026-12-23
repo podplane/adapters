@@ -54,6 +54,11 @@ type Store struct {
 
 var _ secrets.Archiver = (*Store)(nil)
 
+// PortableNames maps secret names to secret IDs with each "/" as "_", so
+// a/b is a_b, as the Podplane operator names them. Secret names can't
+// contain "_", so IDs map back unambiguously.
+var PortableNames = secrets.NameMapping{Separator: "_"}
+
 // New returns a Store for cfg, with a new client. A regional Store's client
 // uses the location's regional endpoint. Close it when done.
 func New(ctx context.Context, cfg Config) (*Store, error) {
@@ -94,7 +99,7 @@ func (s *Store) Close() error {
 
 // Get returns a secret's latest version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	secret, err := s.access(ctx, name, "latest")
@@ -106,7 +111,7 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 
 // GetVersion returns one version of a secret.
 func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if n, err := strconv.ParseUint(version, 10, 63); err != nil || n == 0 {
@@ -151,7 +156,7 @@ func (s *Store) access(ctx context.Context, name, version string) (secrets.Secre
 // Create creates a secret and adds its first version. Values can be any
 // bytes, so binary values are stored as given.
 func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	if !opts.Binary && !utf8.Valid(value) {
@@ -165,7 +170,7 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 	}
 	created, err := s.client.CreateSecret(ctx, &secretmanagerpb.CreateSecretRequest{
 		Parent:   s.parent,
-		SecretId: secretID(name),
+		SecretId: name,
 		Secret:   secret,
 	})
 	if status.Code(err) == codes.AlreadyExists {
@@ -208,7 +213,7 @@ func (s *Store) existsError(ctx context.Context, name string) error {
 
 // Update adds a version to a secret whose latest version is enabled.
 func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	if !opts.Binary && !utf8.Valid(value) {
@@ -274,7 +279,7 @@ func (s *Store) addVersion(ctx context.Context, name string, value []byte) (secr
 // Archive disables every enabled version of a secret, so a later Destroy
 // can remove them.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
 	versions, err := s.versions(ctx, name)
@@ -301,7 +306,7 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 
 // Restore enables a secret's latest version. Older versions stay disabled.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
 	latest, err := s.client.GetSecretVersion(ctx, &secretmanagerpb.GetSecretVersionRequest{Name: s.secretName(name) + "/versions/latest"})
@@ -323,7 +328,7 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 // that's changed since it looked, but not versions added meanwhile, so stop
 // other writers first.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validID(name); err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
 	if err := s.destroy(ctx, name); err != nil {
@@ -433,8 +438,8 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 		if err != nil {
 			return nil, fmt.Errorf("list %s: %w", prefix, err)
 		}
-		name, ok := nameOf(path.Base(secret.GetName()))
-		if !ok || !strings.HasPrefix(name, prefix) {
+		name := path.Base(secret.GetName())
+		if !strings.HasPrefix(name, prefix) {
 			continue
 		}
 		entry := secrets.Entry{Name: name, Status: secrets.StatusActive}
@@ -453,21 +458,21 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 }
 
 // secretName returns a secret's resource name.
-func (s *Store) secretName(name string) string {
-	return s.parent + "/secrets/" + secretID(name)
+func (s *Store) secretName(id string) string {
+	return s.parent + "/secrets/" + id
 }
 
-// secretID returns the Secret Manager ID for a secret. IDs can't contain
-// "/", so segments are joined with "_" instead, as the Podplane operator
-// does. Segments can't contain "_", so the ID maps back unambiguously.
-func secretID(name string) string {
-	return strings.ReplaceAll(name, "/", "_")
-}
-
-// nameOf returns the secret name for a Secret Manager ID, if it has one.
-func nameOf(id string) (string, bool) {
-	name := strings.ReplaceAll(id, "_", "/")
-	return name, secrets.ValidateName(name) == nil
+// validID returns an error matching secrets.ErrInvalidName unless id is a
+// secret ID: 1 to 255 letters, digits, "_" and "-".
+func validID(id string) error {
+	ok := id != "" && len(id) <= 255
+	for _, c := range []byte(id) {
+		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || c == '_' || c == '-')
+	}
+	if !ok {
+		return fmt.Errorf("%w: %q must be 1 to 255 letters, digits, \"_\" and \"-\"", secrets.ErrInvalidName, id)
+	}
+	return nil
 }
 
 // mapError wraps err with the secrets error it means, if any. It returns

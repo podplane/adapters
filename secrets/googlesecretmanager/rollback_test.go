@@ -176,7 +176,7 @@ func TestCreateRollbackFailure(t *testing.T) {
 func TestRegional(t *testing.T) {
 	f := &faultyServer{}
 	s := newFakeStore(t, f, googlesecretmanager.Config{Project: "project", Location: "us-central1"})
-	_, _ = s.Create(t.Context(), "app/key", []byte("value"), secrets.WriteOptions{})
+	_, _ = s.Create(t.Context(), "app_key", []byte("value"), secrets.WriteOptions{})
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.created == nil {

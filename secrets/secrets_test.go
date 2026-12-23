@@ -20,7 +20,7 @@ type basic struct{ secrets.Store }
 // TestWithoutArchive checks the conformance tests pass for a store that
 // can't archive, which they check reports so.
 func TestWithoutArchive(t *testing.T) {
-	secretstest.Run(t, basic{&memory.Store{}}, secretstest.Options{})
+	secretstest.Run(t, basic{&memory.Store{}}, memory.PortableNames, secretstest.Options{})
 }
 
 // TestArchiveHelpers checks Supports, Archive and Restore use a store's

@@ -16,13 +16,19 @@
 // Values are UTF-8 text unless written in binary mode. Providers that only
 // hold text store binary values as padded standard base64.
 //
-// Names are the same on every provider: one or more segments separated by
-// "/", such as "prod-cluster/payments/api/db-password", each made of
-// lowercase letters, digits and hyphens. ValidateName gives the exact rules.
-// A name is the operator's key path, prefix/namespace/binding/key, without
-// the leading slash its AWS paths have. Each adapter maps a name to its
-// provider's own form, the same way the Podplane operator does, and rejects
-// invalid names rather than converting them.
+// Each adapter takes its provider's own names, such as /prod/db-password
+// for AWS Secrets Manager or prod_db-password for Google Secret Manager,
+// and rejects names the provider can't hold.
+//
+// To use one name for a secret whichever provider holds it, wrap a Store
+// with WithNameMapping and the adapter's PortableNames. Portable names are one
+// or more segments separated by "/", such as
+// "prod-cluster/payments/api/db-password", each made of lowercase letters,
+// digits and hyphens. ValidateName gives the exact rules. A portable name
+// is the operator's key path, prefix/namespace/binding/key, without the
+// leading slash its AWS paths have, and each adapter's PortableNames maps
+// it the same way the Podplane operator does. Invalid names are rejected,
+// never converted.
 //
 // Failures that callers handle are reported as errors that match the
 // package's Err values with errors.Is, whichever provider returned them.

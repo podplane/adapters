@@ -26,7 +26,7 @@ storage/filesystem/               # Local filesystem Bucket, in the core module
 storage/storagetest/              # Conformance tests every Bucket must pass
 storage/awss3/                    # Module: Amazon S3 and S3-compatible stores
 storage/googlecloudstorage/       # Module: Google Cloud Storage
-secrets/                          # Store interface, errors, helpers (Archive, Restore, Supports)
+secrets/                          # Store interface, errors, helpers (Archive, Restore, Supports), portable names (WithNameMapping)
 secrets/memory/                   # In-memory Store
 secrets/secretstest/              # Conformance tests every Store must pass
 secrets/openbao/, secrets/vault/  # KV version 2 adapters, in the core module
@@ -58,6 +58,7 @@ scripts/git-hooks/                # pre-commit, commit-msg and pre-push hooks
 - **Provider slugs.** Slugs come from the Podplane providers spec, one per provider. An adapter's package name is its slug without hyphens, directly under `storage/`, `secrets/`, or `coordination/`, with no vendor directories.
 - **Core stays dependency-free.** The core module uses only the standard library. Anything that needs a provider SDK goes in that provider's own module.
 - **New adapters.** Add a module under `storage/`, `secrets/`, or `coordination/` with `New(ctx, Config)` and `NewFromClient`, a typed `Config` with JSON tags and no credentials, and an e2e test that runs `storagetest.Run`, `secretstest.Run`, or `coordinationtest.Run`. Add the slug to the category's `Provider` constants, the module to `.github/dependabot.yaml`, and a row to the README's tables.
+- **Secret names.** Secrets adapters take the provider's own names unchanged, rejecting names the provider can't hold with `secrets.ErrInvalidName`. Each exports `PortableNames`, the `secrets.NameMapping` that maps portable names to the provider's form as the Podplane operator does. Portable naming lives only in `secrets.WithNameMapping`.
 - **Optional features.** Features that not every provider has are optional interfaces, such as `storage.Copier`, with a helper function that falls back when a bucket lacks them, and a `Feature` constant for `storage.Supports`. Keep `Bucket` and both `Store` interfaces small.
 - **Errors.** Map provider errors to the package's sentinel errors with `%w`, and keep the provider's error wrapped too so `errors.As` still works.
 - **Lockstep versions.** Every module is released at the same version. Provider modules require the core at that version, with a `replace` to `../..` for development. Don't remove the `replace` directives.

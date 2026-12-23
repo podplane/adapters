@@ -46,6 +46,10 @@ type Store struct {
 
 var _ secrets.Archiver = (*Store)(nil)
 
+// PortableNames maps secret names to Secrets Manager names with a leading
+// slash, so a/b is /a/b, as the Podplane operator names them.
+var PortableNames = secrets.NameMapping{Lead: "/", Separator: "/"}
+
 // New returns a Store for cfg, with a client configured from it.
 func New(ctx context.Context, cfg Config) (*Store, error) {
 	if cfg.RecoveryWindowDays != 0 && (cfg.RecoveryWindowDays < 7 || cfg.RecoveryWindowDays > 30) {
@@ -86,10 +90,10 @@ func NewFromClient(client *secretsmanager.Client) *Store {
 
 // Get returns a secret's current version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
-	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(secretName(name))})
+	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name)})
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s: %w", name, mapError(err))
 	}
@@ -98,14 +102,14 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 
 // GetVersion returns one version of a secret.
 func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if len(version) < 32 || len(version) > 64 {
 		// Secrets Manager rejects these as invalid rather than missing.
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, secrets.ErrNotFound)
 	}
-	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(secretName(name)), VersionId: &version})
+	out, err := s.client.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name), VersionId: &version})
 	if err != nil {
 		return secrets.Secret{}, fmt.Errorf("get %s version %s: %w", name, version, mapError(err))
 	}
@@ -114,7 +118,7 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 
 // Create creates a secret.
 func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	text, binary, err := payload(value, opts)
@@ -122,7 +126,7 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 		return secrets.SecretInfo{}, fmt.Errorf("create %s: %w", name, err)
 	}
 	out, err := s.client.CreateSecret(ctx, &secretsmanager.CreateSecretInput{
-		Name:         aws.String(secretName(name)),
+		Name:         aws.String(name),
 		SecretString: text,
 		SecretBinary: binary,
 	})
@@ -134,7 +138,7 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 
 // Update writes an existing secret's new version.
 func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
 	text, binary, err := payload(value, opts)
@@ -142,7 +146,7 @@ func (s *Store) Update(ctx context.Context, name string, value []byte, opts secr
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, err)
 	}
 	out, err := s.client.PutSecretValue(ctx, &secretsmanager.PutSecretValueInput{
-		SecretId:     aws.String(secretName(name)),
+		SecretId:     aws.String(name),
 		SecretString: text,
 		SecretBinary: binary,
 	})
@@ -167,11 +171,11 @@ func payload(value []byte, opts secrets.WriteOptions) (text *string, binary []by
 // Archive schedules a secret for deletion after the Store's recovery
 // window.
 func (s *Store) Archive(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("archive: %w", err)
 	}
 	_, err := s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
-		SecretId:             aws.String(secretName(name)),
+		SecretId:             aws.String(name),
 		RecoveryWindowInDays: aws.Int64(s.recoveryWindow),
 	})
 	if err := mapError(err); err != nil && !errors.Is(err, secrets.ErrArchived) {
@@ -184,10 +188,10 @@ func (s *Store) Archive(ctx context.Context, name string) error {
 // restore a secret that isn't scheduled for deletion, so Restore checks
 // first.
 func (s *Store) Restore(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("restore: %w", err)
 	}
-	id := aws.String(secretName(name))
+	id := aws.String(name)
 	secret, err := s.client.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: id})
 	if err != nil {
 		return fmt.Errorf("restore %s: %w", name, mapError(err))
@@ -204,11 +208,11 @@ func (s *Store) Restore(ctx context.Context, name string) error {
 // Destroy deletes a secret immediately, without a recovery window, whether
 // or not it's archived.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
 	_, err := s.client.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
-		SecretId:                   aws.String(secretName(name)),
+		SecretId:                   aws.String(name),
 		ForceDeleteWithoutRecovery: aws.Bool(true),
 	})
 	if err != nil {
@@ -220,11 +224,11 @@ func (s *Store) Destroy(ctx context.Context, name string) error {
 // List returns the secrets whose names start with prefix, including those
 // scheduled for deletion, which are archived.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
-	// The name filter matches prefixes case-insensitively, so check each
-	// name below too.
-	input := &secretsmanager.ListSecretsInput{
-		IncludePlannedDeletion: aws.Bool(true),
-		Filters:                []types.Filter{{Key: types.FilterNameStringTypeName, Values: []string{secretName(prefix)}}},
+	input := &secretsmanager.ListSecretsInput{IncludePlannedDeletion: aws.Bool(true)}
+	if prefix != "" {
+		// The name filter matches prefixes case-insensitively, so check
+		// each name below too.
+		input.Filters = []types.Filter{{Key: types.FilterNameStringTypeName, Values: []string{prefix}}}
 	}
 	var entries []secrets.Entry
 	for pages := secretsmanager.NewListSecretsPaginator(s.client, input); pages.HasMorePages(); {
@@ -233,8 +237,8 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 			return nil, fmt.Errorf("list %s: %w", prefix, err)
 		}
 		for _, secret := range page.SecretList {
-			name, ok := nameOf(aws.ToString(secret.Name))
-			if !ok || !strings.HasPrefix(name, prefix) {
+			name := aws.ToString(secret.Name)
+			if !strings.HasPrefix(name, prefix) {
 				continue
 			}
 			entry := secrets.Entry{Name: name, Status: secrets.StatusActive}
@@ -250,16 +254,17 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	return entries, nil
 }
 
-// secretName returns the Secrets Manager name for a secret, the path with a
-// leading slash, as the Podplane operator names them.
-func secretName(name string) string {
-	return "/" + name
-}
-
-// nameOf returns the secret name for a Secrets Manager name, if it has one.
-func nameOf(id string) (string, bool) {
-	name, ok := strings.CutPrefix(id, "/")
-	return name, ok && secrets.ValidateName(name) == nil
+// validName returns an error matching secrets.ErrInvalidName unless name
+// is a Secrets Manager name: 1 to 512 letters, digits and "/_+=.@-".
+func validName(name string) error {
+	ok := name != "" && len(name) <= 512
+	for _, c := range []byte(name) {
+		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("/_+=.@-", c) >= 0)
+	}
+	if !ok {
+		return fmt.Errorf("%w: %q must be 1 to 512 letters, digits and \"/_+=.@-\"", secrets.ErrInvalidName, name)
+	}
+	return nil
 }
 
 // secret converts a GetSecretValue response, which holds text or bytes.

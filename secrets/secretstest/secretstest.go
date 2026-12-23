@@ -33,12 +33,16 @@ type Options struct {
 	NonAtomicCreate bool
 }
 
-// Run checks s against the secrets.Store contract. Every test uses its own
-// random name prefix of lowercase letters, digits and hyphens, and destroys
-// the secrets it creates, so s can be a shared store, and Run can be called
-// more than once against it.
-func Run(t *testing.T, s secrets.Store, opts Options) {
+// Run checks s against the secrets.Store contract, through
+// secrets.WithNameMapping with mapping, the one s's adapter provides. It
+// also checks s takes and returns its provider's own names. Every test uses
+// its own random name prefix of lowercase letters, digits and hyphens, and
+// destroys the secrets it creates, so s can be a shared store, and Run can
+// be called more than once against it.
+func Run(t *testing.T, s secrets.Store, mapping secrets.NameMapper, opts Options) {
 	t.Helper()
+	native := s
+	s = secrets.WithNameMapping(native, mapping)
 	tests := []struct {
 		name string
 		test func(t *testing.T, s secrets.Store, prefix string, opts Options)
@@ -62,6 +66,44 @@ func Run(t *testing.T, s secrets.Store, opts Options) {
 			t.Parallel()
 			tc.test(t, s, "secretstest-"+run+"-"+strings.ToLower(tc.name)+"-", opts)
 		})
+	}
+	t.Run("NativeNames", func(t *testing.T) {
+		t.Parallel()
+		testNativeNames(t, native, mapping, "secretstest-"+run+"-nativenames-", opts)
+	})
+}
+
+// testNativeNames checks the store takes and returns provider names, and
+// that the mapped store's List skips provider names the mapping can't map
+// back, such as those another tool created.
+func testNativeNames(t *testing.T, native secrets.Store, mapping secrets.NameMapper, prefix string, opts Options) {
+	mapped := secrets.WithNameMapping(native, mapping)
+	name := prefix + "dir/secret"
+	id, err := mapping.ProviderName(name)
+	if err != nil {
+		t.Fatalf("ProviderName(%q): %v", name, err)
+	}
+	mustCreate(t, mapped, name, "mapped", opts)
+	got, err := native.Get(t.Context(), id)
+	if err != nil || got.Name != id || string(got.Value) != "mapped" {
+		t.Errorf("Get(%q) on the provider returned %q holding %q, %v, want %q holding %q", id, got.Name, got.Value, err, id, "mapped")
+	}
+	if got := names(mustList(t, native, mapping.ProviderPrefix(prefix))); !slices.Contains(got, id) {
+		t.Errorf("List(%q) on the provider returned %q, want it to include %q", mapping.ProviderPrefix(prefix), got, id)
+	}
+
+	// Upper case is a valid provider name, but never a valid secret name.
+	foreign, err := mapping.ProviderName(prefix + "foreign")
+	if err != nil {
+		t.Fatalf("ProviderName(%q): %v", prefix+"foreign", err)
+	}
+	foreign = strings.ToUpper(foreign)
+	if _, err := native.Create(t.Context(), foreign, []byte("foreign"), secrets.WriteOptions{}); err != nil {
+		t.Fatalf("Create(%q) on the provider: %v", foreign, err)
+	}
+	cleanup(t, native, foreign, opts)
+	if got := names(mustList(t, mapped, prefix)); !slices.Equal(got, []string{name}) {
+		t.Errorf("List(%q) returned %q, want only %q", prefix, got, name)
 	}
 }
 

@@ -5,8 +5,9 @@
 // Package googlesecretmanager provides a secrets.Archiver backed by Google
 // Cloud Secret Manager, for the "google-secret-manager" secrets provider.
 //
-// A secret named a/b is the Secret Manager secret a_b, because IDs can't
-// contain "/".
+// Names are secret IDs in the configured project or location.
+// PortableNames maps a secret named a/b to a_b, as the Podplane operator
+// names them, because IDs can't contain "/".
 //
 // Secrets are global with automatic replication, or regional when
 // Config.Location is set. Versions are version numbers. Values can be any

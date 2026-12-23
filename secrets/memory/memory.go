@@ -33,6 +33,9 @@ type secret struct {
 
 var _ secrets.Archiver = (*Store)(nil)
 
+// PortableNames maps secret names to the store's names, which are the same.
+var PortableNames = secrets.NameMapping{Separator: "/"}
+
 // Get returns a secret's current version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 	if err := validate(ctx, "get", name); err != nil {
@@ -179,11 +182,11 @@ func (sec *secret) version(name string, n int) secrets.Secret {
 	return secrets.Secret{Name: name, Value: bytes.Clone(sec.versions[n-1]), Version: strconv.Itoa(n)}
 }
 
-// validate checks a request's name and context. op names the caller in
-// errors.
+// validate checks a request's name, which any non-empty string is, and its
+// context. op names the caller in errors.
 func validate(ctx context.Context, op, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
-		return fmt.Errorf("%s: %w", op, err)
+	if name == "" {
+		return fmt.Errorf("%s: %w: name is empty", op, secrets.ErrInvalidName)
 	}
 	return ctx.Err()
 }

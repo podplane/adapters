@@ -23,5 +23,5 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	secretstest.Run(t, s, secretstest.Options{Base64Binary: true})
+	secretstest.Run(t, s, vault.PortableNames, secretstest.Options{Base64Binary: true})
 }

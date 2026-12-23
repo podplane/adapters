@@ -89,7 +89,9 @@ type Entry struct {
 // Store is a secret store.
 //
 // Methods return errors matching the package's Err values where their
-// documentation says so, and ErrInvalidName for a name ValidateName rejects.
+// documentation says so, and ErrInvalidName for a name the provider can't
+// hold. Names are the provider's own unless the Store came from
+// WithNameMapping.
 // Other errors wrap the provider's own, so errors.As can still inspect them.
 type Store interface {
 	// Get returns a secret's current version. It returns ErrNotFound if the
@@ -117,8 +119,7 @@ type Store interface {
 	Destroy(ctx context.Context, name string) error
 
 	// List returns the secrets whose names start with prefix, active and
-	// archived, in name order. It skips provider entries that aren't valid
-	// names, such as secrets other tools created.
+	// archived, in name order.
 	List(ctx context.Context, prefix string) ([]Entry, error)
 }
 

@@ -13,5 +13,5 @@ import (
 
 // TestStore runs the conformance tests against the in-memory Store.
 func TestStore(t *testing.T) {
-	secretstest.Run(t, &memory.Store{}, secretstest.Options{})
+	secretstest.Run(t, &memory.Store{}, memory.PortableNames, secretstest.Options{})
 }

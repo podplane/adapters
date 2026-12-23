@@ -120,8 +120,9 @@ func TestErrors(t *testing.T) {
 // ones. The server has no metadata, so every status is unknown.
 func TestListRecurses(t *testing.T) {
 	// empty-dir/ lists as not found, as KV does once a directory's last
-	// secret is deleted. App_Config and app-dir/Bad aren't valid names, as
-	// another tool might write, so List skips them.
+	// secret is deleted. App_Config and app-dir/Bad aren't portable names,
+	// as another tool might write, but they're KV paths, so List returns
+	// them.
 	dirs := map[string][]string{
 		"/v1/secret/metadata/":                {"App_Config", "app-a", "app-dir/", "empty-dir/", "other"},
 		"/v1/secret/metadata/app-dir/":        {"Bad", "x", "nested/"},
@@ -138,8 +139,8 @@ func TestListRecurses(t *testing.T) {
 	}, vaultkvv2.Config{})
 
 	tests := map[string][]string{
-		"app":      {"app-a", "app-dir/nested/y", "app-dir/x"},
-		"":         {"app-a", "app-dir/nested/y", "app-dir/x", "other"},
+		"app":      {"app-a", "app-dir/Bad", "app-dir/nested/y", "app-dir/x"},
+		"":         {"App_Config", "app-a", "app-dir/Bad", "app-dir/nested/y", "app-dir/x", "other"},
 		"team/app": {"team/app-1"},
 		"missing/": nil,
 	}

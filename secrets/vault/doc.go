@@ -5,8 +5,9 @@
 // Package vault provides a secrets.Archiver backed by HashiCorp Vault's KV
 // version 2 secrets engine, for the "vault" secrets provider.
 //
-// A secret named a/b is the KV secret at a/b under the mount path, and its
-// "value" field holds its value as text. Binary values are stored as padded
+// Names are KV paths under the mount path, such as a/b, and each secret's
+// "value" field holds its value as text. PortableNames maps secret names to
+// the same paths. Binary values are stored as padded
 // standard base64, which Get returns as is.
 //
 // Archive soft-deletes the current version and Restore undeletes it. Older

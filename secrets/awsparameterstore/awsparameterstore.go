@@ -47,6 +47,10 @@ type Store struct {
 
 var _ secrets.Store = (*Store)(nil)
 
+// PortableNames maps secret names to parameter names with a leading slash,
+// so a/b is /a/b, as the Podplane operator names them.
+var PortableNames = secrets.NameMapping{Lead: "/", Separator: "/"}
+
 // New returns a Store for cfg, with a client configured from it.
 func New(ctx context.Context, cfg Config) (*Store, error) {
 	var opts []func(*config.LoadOptions) error
@@ -78,7 +82,7 @@ func NewFromClient(client *ssm.Client) *Store {
 
 // Get returns a secret's current version.
 func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	secret, err := s.get(ctx, name, "")
@@ -90,7 +94,7 @@ func (s *Store) Get(ctx context.Context, name string) (secrets.Secret, error) {
 
 // GetVersion returns one version of a secret.
 func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.Secret, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.Secret{}, fmt.Errorf("get: %w", err)
 	}
 	if n, err := strconv.ParseUint(version, 10, 63); err != nil || n == 0 {
@@ -105,7 +109,7 @@ func (s *Store) GetVersion(ctx context.Context, name, version string) (secrets.S
 
 // get reads a secret's parameter, at version if it isn't empty.
 func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, error) {
-	selector := parameterName(name)
+	selector := name
 	if version != "" {
 		selector += ":" + version
 	}
@@ -124,7 +128,7 @@ func (s *Store) get(ctx context.Context, name, version string) (secrets.Secret, 
 // Create creates a secret. It returns secrets.ErrInvalidValue for an empty
 // value, which Parameter Store can't hold.
 func (s *Store) Create(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("create: %w", err)
 	}
 	info, err := s.put(ctx, name, value, opts, false)
@@ -140,10 +144,10 @@ func (s *Store) Create(ctx context.Context, name string, value []byte, opts secr
 // requests is created again. It returns secrets.ErrInvalidValue for an
 // empty value, which Parameter Store can't hold.
 func (s *Store) Update(ctx context.Context, name string, value []byte, opts secrets.WriteOptions) (secrets.SecretInfo, error) {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update: %w", err)
 	}
-	if _, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(parameterName(name))}); err != nil {
+	if _, err := s.client.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(name)}); err != nil {
 		return secrets.SecretInfo{}, fmt.Errorf("update %s: %w", name, mapError(err))
 	}
 	info, err := s.put(ctx, name, value, opts, true)
@@ -166,7 +170,7 @@ func (s *Store) put(ctx context.Context, name string, value []byte, opts secrets
 		return secrets.SecretInfo{}, fmt.Errorf("parameter values can't be empty: %w", secrets.ErrInvalidValue)
 	}
 	out, err := s.client.PutParameter(ctx, &ssm.PutParameterInput{
-		Name:      aws.String(parameterName(name)),
+		Name:      aws.String(name),
 		Value:     aws.String(text),
 		Type:      types.ParameterTypeSecureString,
 		KeyId:     optional(s.kmsKeyID),
@@ -180,10 +184,10 @@ func (s *Store) put(ctx context.Context, name string, value []byte, opts secrets
 
 // Destroy deletes a secret and all its versions.
 func (s *Store) Destroy(ctx context.Context, name string) error {
-	if err := secrets.ValidateName(name); err != nil {
+	if err := validName(name); err != nil {
 		return fmt.Errorf("destroy: %w", err)
 	}
-	if _, err := s.client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(parameterName(name))}); err != nil {
+	if _, err := s.client.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(name)}); err != nil {
 		return fmt.Errorf("destroy %s: %w", name, mapError(err))
 	}
 	return nil
@@ -192,12 +196,13 @@ func (s *Store) Destroy(ctx context.Context, name string) error {
 // List returns the secrets whose names start with prefix, which are all
 // active.
 func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error) {
-	input := &ssm.DescribeParametersInput{
-		ParameterFilters: []types.ParameterStringFilter{{
+	input := &ssm.DescribeParametersInput{}
+	if prefix != "" {
+		input.ParameterFilters = []types.ParameterStringFilter{{
 			Key:    aws.String("Name"),
 			Option: aws.String("BeginsWith"),
-			Values: []string{parameterName(prefix)},
-		}},
+			Values: []string{prefix},
+		}}
 	}
 	var entries []secrets.Entry
 	for pages := ssm.NewDescribeParametersPaginator(s.client, input); pages.HasMorePages(); {
@@ -207,7 +212,7 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 		}
 		for _, p := range page.Parameters {
 			// Check the prefix too, in case a store matches it loosely.
-			if name, ok := nameOf(aws.ToString(p.Name)); ok && strings.HasPrefix(name, prefix) {
+			if name := aws.ToString(p.Name); strings.HasPrefix(name, prefix) {
 				entries = append(entries, secrets.Entry{Name: name, Status: secrets.StatusActive})
 			}
 		}
@@ -216,16 +221,20 @@ func (s *Store) List(ctx context.Context, prefix string) ([]secrets.Entry, error
 	return entries, nil
 }
 
-// parameterName returns the parameter name for a secret, the path with a
-// leading slash, as the Podplane operator names them.
-func parameterName(name string) string {
-	return "/" + name
-}
-
-// nameOf returns the secret name for a parameter name, if it has one.
-func nameOf(parameter string) (string, bool) {
-	name, ok := strings.CutPrefix(parameter, "/")
-	return name, ok && secrets.ValidateName(name) == nil
+// validName returns an error matching secrets.ErrInvalidName unless name
+// is a parameter name: letters, digits and "_.-/", starting with "/" if it
+// has one, and not starting with "aws" or "ssm" in any case, which
+// Parameter Store reserves.
+func validName(name string) error {
+	ok := name != "" && (!strings.Contains(name, "/") || name[0] == '/')
+	for _, c := range []byte(name) {
+		ok = ok && ('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.IndexByte("_.-/", c) >= 0)
+	}
+	first := strings.ToLower(strings.TrimPrefix(name, "/"))
+	if !ok || strings.HasPrefix(first, "aws") || strings.HasPrefix(first, "ssm") {
+		return fmt.Errorf("%w: %q must be letters, digits and \"_.-/\", start with \"/\" if it has one, and not start with \"aws\" or \"ssm\"", secrets.ErrInvalidName, name)
+	}
+	return nil
 }
 
 // mapError wraps err with the secrets error it means, if any.
